@@ -77,7 +77,7 @@ export function DrainerDomains({ model, onOpen }: { model: Model; onOpen: (c: Ca
             {shown.length > n ? <button className="btn more-btn" onClick={() => setN(x => x + 25)}>Show {Math.min(25, shown.length - n)} more of {shown.length - n}</button> : null}
           </div>
         ) : <p className="empty">{linkedOnly ? 'No listed domain is tied to a tracked address yet.' : 'No new domain since the blocklists were first read.'}</p>}
-        <p className="note-row"><span>Only the {plural(rows.length, 'newest domain')} are published. {fmtInt(t.baseline)} older entries were already listed when we first read the blocklists and are not shown, so first seen means first seen in a blocklist, not when the site was registered. A domain is tied to an address only when that address appears on the page urlscan saw; many kits load it from a server instead, so most rows have no link. Domains are shown defanged and never as links.</span></p>
+        <p className="note-row"><span>{rows.length ? <>Only the {plural(rows.length, 'newest domain')} are published. </> : null}{fmtInt(t.baseline)} older entries were already listed when we first read the blocklists and are not shown, so first seen means first seen in a blocklist, not when the site was registered. A domain is tied to an address only when that address appears on the page urlscan saw; many kits load it from a server instead, so most rows have no link. Domains are shown defanged and never as links.</span></p>
       </div>
     </section>
   )
