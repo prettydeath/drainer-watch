@@ -1,0 +1,338 @@
+"""Phishing-domain layer: feed diff / baseline, normalisation, urlscan parse, DOM address matching, budget / 429, render shape.
+Offline: requests.get is replaced by a table of canned responses."""
+import json
+from pathlib import Path
+
+import pytest
+import requests
+
+from drainerwatch import domains
+from drainerwatch.constants import DOMAIN_FEEDS
+from drainerwatch.db import connect, meta_get
+from drainerwatch.render import build_payload
+from drainerwatch.util import iso
+from tests.helpers import a
+
+FX = Path(__file__).parent / "fixtures" / "domains"
+UUID = "01a226f2-bf34-724c-a5d7-f40cfe80b69a"
+SS, MM = DOMAIN_FEEDS["scamsniffer"][1], DOMAIN_FEEDS["metamask"][1]
+SEARCH, DOM = "https://urlscan.io/api/v1/search/", f"https://urlscan.io/dom/{UUID}/"
+TRON = "TRcvCk5fLxxgRc7KopfPXb3GzUqZMjcKkn"
+NOW = 1_800_000_000
+
+
+def fx(name):
+    return (FX / name).read_bytes()
+
+
+class Resp:
+    def __init__(self, status=200, body=b"", headers=None):
+        self.status_code, self.body, self.headers = status, body, headers or {}
+
+    def iter_content(self, n):
+        for i in range(0, len(self.body), n):
+            yield self.body[i:i + n]
+
+    def close(self):
+        pass
+
+
+class Net:
+    """requests.get stand-in: url -> Resp | list of Resp (consumed in order) | callable(params, headers). Records every call."""
+
+    def __init__(self, routes):
+        self.routes, self.calls = routes, []
+
+    def __call__(self, url, params=None, headers=None, timeout=None, stream=None):
+        self.calls.append(dict(url=url, params=params, headers=headers or {}))
+        r = self.routes.get(url)
+        if r is None:
+            raise requests.ConnectionError("no route " + url)
+        if isinstance(r, list):
+            r = r.pop(0) if len(r) > 1 else r[0]
+        return r(params, headers) if callable(r) else r
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch):
+    monkeypatch.setattr(domains, "FEED_MIN", 2)
+    monkeypatch.setattr(domains, "_sleep", lambda s: None)
+
+
+def net(monkeypatch, routes):
+    n = Net(routes)
+    monkeypatch.setattr(requests, "get", n)
+    return n
+
+
+def db():
+    return connect(":memory:")
+
+
+# ---------- normalisation ----------
+def test_normalize():
+    n = domains.normalize
+    assert n("Old-One.com") == "old-one.com" and n("www.old-two.com") == "old-two.com" and n("*.old-three.org") == "old-three.org"
+    assert n("https://old-four.net/path?x=1") == "old-four.net" and n("user@evil.io:8080/x") == "evil.io"
+    assert n("bücher.example") == "xn--bcher-kva.example" and n("xn--80ak6aa92e.com") == "xn--80ak6aa92e.com"
+    assert n("trailing.dot.") == "trailing.dot"
+    assert n("") is None and n(None) is None and n("nodots") is None and n("bad host.com") is None and n("a" * 300 + ".com") is None
+
+
+# ---------- feeds ----------
+def counts(conn):
+    return {r["domain"]: (r["sources"], r["first_seen"], r["listed"]) for r in conn.execute("SELECT * FROM domains")}
+
+
+def test_feed_baseline_then_diff(monkeypatch):
+    conn = db()
+    r = Resp(200, fx("scamsniffer_day1.json"), {"ETag": 'W/"1"'})
+    net(monkeypatch, {SS: r, MM: Resp(200, fx("metamask.json"), {"Last-Modified": "Sat, 28 Nov 2026 00:00:00 GMT"})})
+    out = domains.refresh_feeds(conn, NOW)
+    assert out["scamsniffer"]["baseline"] == 8 and out["scamsniffer"]["new"] == 0
+    c = counts(conn)
+    assert c["old-one.com"] == (3, None, 1)                 # in both feeds, baseline: first_seen NULL
+    assert c["xn--bcher-kva.example"] == (1, None, 1) and c["metamask-only.com"] == (2, None, 1)
+    assert "fresh-drain.xyz" in c and c["fresh-drain.xyz"][1] is None       # metamask baseline too: also not "new"
+    assert meta_get(conn, "domfeed:scamsniffer:etag") == 'W/"1"' and meta_get(conn, "domfeed:metamask:baseline") == "1"
+    # a feed that is not due is not asked again (6 h)
+    n = net(monkeypatch, {})
+    assert domains.refresh_feeds(conn, NOW + 3600) == {"scamsniffer": "not due", "metamask": "not due"} and not n.calls
+    # next day: conditional request, real first_seen only for domains new to the table; old-six.io delisted
+    t2 = NOW + 7 * 3600
+    n = net(monkeypatch, {SS: Resp(200, fx("scamsniffer_day2.json"), {"ETag": 'W/"2"'}), MM: Resp(304)})
+    out = domains.refresh_feeds(conn, t2)
+    assert n.calls[0]["headers"]["If-None-Match"] == 'W/"1"' and n.calls[1]["headers"]["If-Modified-Since"].startswith("Sat, 28")
+    assert out["metamask"] == "not modified" and out["scamsniffer"]["new"] == 1 and out["scamsniffer"]["delisted"] == 1
+    c = counts(conn)
+    assert c["fresh-drain.xyz"][1] is None and c["fresh-two.xyz"] == (1, t2, 1)    # fresh-drain.xyz was baseline of the metamask feed
+    assert c["old-six.io"] == (0, None, 0) and c["old-one.com"][1] is None
+    assert meta_get(conn, "domfeed:scamsniffer:at") == str(t2)
+
+
+def test_late_feed_does_not_make_old_domains_new(monkeypatch):
+    conn = db()
+    net(monkeypatch, {SS: Resp(200, fx("scamsniffer_day1.json")), MM: Resp(500)})
+    assert domains.refresh_feeds(conn, NOW)["metamask"] == "failed"
+    assert meta_get(conn, "domfeed:metamask:try") == str(NOW) and meta_get(conn, "domfeed:metamask:at") is None
+    net(monkeypatch, {MM: Resp(200, fx("metamask.json"))})
+    assert domains.refresh_feeds(conn, NOW + 600)["metamask"] == "not due"              # failed feeds wait 1 h
+    domains.refresh_feeds(conn, NOW + 3601)
+    c = counts(conn)
+    assert c["old-seven.com"] == (2, None, 1) and c["metamask-only.com"][1] is None      # first read of that feed = baseline
+
+
+def test_delisted_domain_can_return(monkeypatch):
+    conn = db()
+    net(monkeypatch, {SS: Resp(200, fx("scamsniffer_day1.json")), MM: Resp(500)})
+    domains.refresh_feeds(conn, NOW)
+    net(monkeypatch, {SS: Resp(200, fx("scamsniffer_day2.json")), MM: Resp(500)})
+    domains.refresh_feeds(conn, NOW + 7 * 3600, force=True)
+    net(monkeypatch, {SS: Resp(200, fx("scamsniffer_day1.json")), MM: Resp(500)})
+    domains.refresh_feeds(conn, NOW + 14 * 3600, force=True)
+    assert counts(conn)["old-six.io"] == (1, None, 1)           # relisted: still baseline, listed again
+    assert counts(conn)["fresh-two.xyz"][2] == 0                # and the one that vanished is delisted
+
+
+def test_broken_feeds_are_ignored(monkeypatch):
+    conn = db()
+    net(monkeypatch, {SS: Resp(200, fx("scamsniffer_day1.json")), MM: Resp(500)})
+    domains.refresh_feeds(conn, NOW)
+    monkeypatch.setattr(domains, "FEED_MIN", 2)
+    net(monkeypatch, {SS: Resp(200, b'["only-one.com"]'), MM: Resp(200, b"not json")})
+    out = domains.refresh_feeds(conn, NOW + 7 * 3600, force=True)
+    assert out == {"scamsniffer": "failed", "metamask": "failed"}
+    assert sum(v[2] for v in counts(conn).values()) == 8        # a tiny list never delists the rest
+    net(monkeypatch, {SS: Resp(200, json.dumps(["a1.com", "a2.com"]).encode()), MM: Resp(500)})
+    assert domains.refresh_feeds(conn, NOW + 14 * 3600, force=True)["scamsniffer"] == "failed"   # > 50 % delisted at once
+
+
+# ---------- urlscan parse / DOM ----------
+def test_parse_result():
+    s = domains.parse_result(json.loads(fx("urlscan_search.json"))["results"][0])
+    assert s == dict(uuid=UUID, scanned_at=1795949780, ip="188.114.97.3", asn="AS13335", country="US", title="Claim your airdrop",
+                     asnname="CLOUDFLARENET - Cloudflare, Inc., US", url="https://fresh-drain.xyz/claim")
+    assert domains.parse_result({"task": {"uuid": UUID}, "page": {"asnname": "HOSTER-AS - Some Hoster, DE"}})["country"] == "DE"   # no page.country
+    assert domains.parse_result({"task": {"uuid": "not-a-uuid"}}) is None
+
+
+def test_extract_addresses_text_only():
+    evm, tron = domains.extract_addresses(fx("dom_page.html").decode())
+    assert evm == {a(0xAA), a(0xBB), a(0xCC)}                   # lower-cased and de-duplicated; the 64-hex hash is not an address
+    assert tron == {TRON}                                       # the look-alike with a broken checksum is dropped
+
+
+def seed_known(conn):
+    for addr, tier, cat, labels in ((a(0xAA), "T1", None, "[]"), (a(0xCC), "T3", "poisoning", "[]"),
+                                    (a(0xD1), "T2", None, "[]"), (a(0x5E), "T2", None, '["service_sweep_capped"]')):
+        conn.execute("INSERT INTO contracts(chain,address,tier,score,labels,category,first_seen,last_seen) VALUES('eth',?,?,50,?,?,"
+                     "'2026-11-01T00:00:00Z','2026-11-02T00:00:00Z')", (addr, tier, labels, cat))
+    conn.execute("INSERT INTO payouts VALUES('eth',?,?,'operator',0.2,1)", (a(0xD1), a(0xBB)))      # payout wallet of a T2 drainer
+    conn.execute("INSERT INTO payouts VALUES('eth',?,?,'operator',0.2,1)", (a(0x5E), a(0x99)))      # of a capped service sweep
+    conn.execute("INSERT INTO contract_deployer(chain,address,deployer) VALUES('eth',?,?)", (a(0xD1), a(0xDE)))
+    conn.execute("INSERT INTO contracts(chain,address,tier,score,labels) VALUES('tron',?,'T1',90,'[]')", (TRON,))
+    conn.commit()
+
+
+def test_known_addresses_only_flagged_subjects():
+    conn = db()
+    seed_known(conn)
+    k = domains.known_addresses(conn)
+    assert dict(k[a(0xAA)]) == {"eth": "contract"} and dict(k[a(0xBB)]) == {"eth": "payout"} and dict(k[a(0xDE)]) == {"eth": "deployer"}
+    assert dict(k[TRON]) == {"tron": "contract"}
+    assert a(0xCC) not in k and a(0x99) not in k                # poisoning and service-sweep payouts are never linked
+
+
+# ---------- urlscan pass ----------
+def due(conn, *names):
+    for i, d in enumerate(names):
+        conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen) VALUES(?,1,?,?)", (d, NOW - i, NOW - i))
+    conn.commit()
+
+
+def run_pass(conn, key=None, limit=15, box=45):
+    return domains.urlscan_pass(conn, NOW + 100, domains._clock() + box, limit, key)
+
+
+def test_pass_with_key_links_known_addresses_only(monkeypatch):
+    conn = db()
+    seed_known(conn)
+    due(conn, "fresh-drain.xyz", "baseline-excluded.com")
+    conn.execute("UPDATE domains SET first_seen=NULL WHERE domain='baseline-excluded.com'")
+    n = net(monkeypatch, {SEARCH: Resp(200, fx("urlscan_search.json")), DOM: Resp(200, fx("dom_page.html"))})
+    st = run_pass(conn, key="k-secret")
+    assert st["checked"] == 1 and st["found"] == 1 and st["dom"] == 1 and st["links"] == 3 and st["stopped"] is None
+    assert n.calls[0]["params"] == {"q": "page.domain:fresh-drain.xyz", "size": 1}
+    assert all(c["headers"] == {"API-Key": "k-secret"} for c in n.calls)
+    links = {(r["chain"], r["address"], r["role"]) for r in conn.execute("SELECT * FROM domain_links")}
+    assert links == {("eth", a(0xAA), "contract"), ("eth", a(0xBB), "payout"), ("tron", TRON, "contract")}
+    s = conn.execute("SELECT * FROM domain_scans WHERE domain='fresh-drain.xyz'").fetchone()
+    assert s["uuid"] == UUID and s["asn"] == "AS13335" and s["other_addrs"] == 1        # 0xcc is on the page, but not ours
+    assert conn.execute("SELECT 1 FROM domain_scans WHERE domain='baseline-excluded.com'").fetchone() is None
+
+
+def test_keyless_dom_denied_is_remembered(monkeypatch):
+    conn = db()
+    seed_known(conn)
+    due(conn, "fresh-drain.xyz", "second.example")
+    n = net(monkeypatch, {SEARCH: Resp(200, fx("urlscan_search.json")), DOM: Resp(403, b'{"warning": "not logged in"}')})
+    st = run_pass(conn)
+    assert st["found"] == 2 and st["links"] == 0 and "URLSCAN_API_KEY" in st["note"]
+    assert [c["url"] for c in n.calls].count(DOM) == 1                  # one 403 stops the DOM requests of this run
+    assert all("API-Key" not in c["headers"] for c in n.calls)
+    assert conn.execute("SELECT other_addrs FROM domain_scans WHERE domain='fresh-drain.xyz'").fetchone()[0] is None
+    due(conn, "later.example")                                           # next run: keyless DOM not retried for a day
+    n = net(monkeypatch, {SEARCH: Resp(200, fx("urlscan_search.json")), DOM: Resp(403)})
+    run_pass(conn)
+    assert DOM not in [c["url"] for c in n.calls]
+
+
+def test_no_scan_then_one_recheck(monkeypatch):
+    conn = db()
+    due(conn, "unknown.example")
+    net(monkeypatch, {SEARCH: Resp(200, fx("urlscan_empty.json"))})
+    assert run_pass(conn)["found"] == 0
+    assert conn.execute("SELECT uuid,tries FROM domain_scans").fetchone()[:] == (None, 1)
+    assert domains.pick(conn, 5, NOW + 100) == [] and domains.pick(conn, 5, NOW + 100 + 25 * 3600) == ["unknown.example"]
+    domains.urlscan_pass(conn, NOW + 25 * 3600, domains._clock() + 45)
+    assert domains.pick(conn, 5, NOW + 90 * 3600) == []                  # twice is enough
+
+
+def test_limit_and_newest_first(monkeypatch):
+    conn = db()
+    due(conn, *[f"d{i}.example" for i in range(6)])                      # d0 is the newest
+    n = net(monkeypatch, {SEARCH: Resp(200, fx("urlscan_empty.json"))})
+    assert run_pass(conn, limit=3)["checked"] == 3
+    assert [c["params"]["q"] for c in n.calls] == ["page.domain:d0.example", "page.domain:d1.example", "page.domain:d2.example"]
+
+
+def test_429_waits_once_then_stops(monkeypatch):
+    conn = db()
+    due(conn, "a.example", "b.example", "c.example")
+    sleeps = []
+    monkeypatch.setattr(domains, "_sleep", sleeps.append)
+    ok = Resp(200, fx("urlscan_empty.json"))
+    net(monkeypatch, {SEARCH: [Resp(429, headers={"Retry-After": "5"}), ok, Resp(429, headers={"Retry-After": "5"}), Resp(429, headers={"Retry-After": "5"})]})
+    st = run_pass(conn)
+    assert sleeps.count(5) == 2 and st["checked"] == 1 and "rate limited" in st["stopped"]    # a ok after one wait; b limited twice in a row
+    # a Retry-After longer than the box: no waiting, the run ends at once
+    conn2 = db()
+    due(conn2, "a.example")
+    sleeps.clear()
+    net(monkeypatch, {SEARCH: Resp(429, headers={"Retry-After": "3600"})})
+    st = run_pass(conn2, box=45)
+    assert st["checked"] == 0 and "120" in st["stopped"] and sleeps == []
+
+
+def test_time_box_and_errors(monkeypatch):
+    conn = db()
+    due(conn, "a.example", "b.example", "c.example", "d.example")
+    now = [0.0]
+    monkeypatch.setattr(domains, "_clock", lambda: now[0])
+
+    def tick(params, headers):
+        now[0] += 20
+        return Resp(200, fx("urlscan_empty.json"))
+    net(monkeypatch, {SEARCH: tick})
+    st = domains.urlscan_pass(conn, NOW, now[0] + 45, 15)
+    assert st["checked"] == 3 and st["stopped"] == "time box reached"      # 45 s box, 20 s per call: the fourth finds under 2 s left
+    conn2 = db()
+    due(conn2, "a.example", "b.example", "c.example", "d.example")
+    net(monkeypatch, {SEARCH: Resp(500)})
+    st = run_pass(conn2)
+    assert st["errors"] == 3 and st["checked"] == 0 and st["stopped"] == "repeated errors"
+    assert conn2.execute("SELECT COUNT(*) FROM domain_scans").fetchone()[0] == 0     # errors are not "checked"
+
+
+def test_run_never_raises(monkeypatch):
+    conn = db()
+    due(conn, "a.example")
+    net(monkeypatch, {})                                                 # every request: ConnectionError
+    out = domains.run(conn, time_box=60, now=NOW)
+    assert out["feeds"] == {"scamsniffer": "failed", "metamask": "failed"} and out["urlscan"]["errors"] == 1
+    monkeypatch.setattr(domains, "refresh_feeds", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(domains, "urlscan_pass", lambda *a, **k: 1 / 0)
+    assert domains.run(conn, time_box=60, now=NOW) == {}
+
+
+# ---------- render ----------
+DOMAIN_KEYS = {"domain", "sources", "first_seen", "urlscan", "linked"}
+
+
+def test_empty_payload_shape():
+    p = build_payload(db(), now=NOW)
+    assert p["domains"] == [] and p["domains_total"] == dict(listed=0, baseline=0, new_24h=0, new_7d=0, linked=0)
+
+
+def test_render_domains_and_case_blocks(monkeypatch):
+    conn = db()
+    seed_known(conn)
+    conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen) VALUES('old.example',1,NULL,1)")
+    due(conn, "fresh-drain.xyz", "no-scan.example")
+    conn.execute("UPDATE domains SET sources=3, first_seen=? WHERE domain='fresh-drain.xyz'", (NOW - 3600,))
+    conn.execute("UPDATE domains SET first_seen=? WHERE domain='no-scan.example'", (NOW - 8 * 86400,))
+    net(monkeypatch, {SEARCH: Resp(200, fx("urlscan_search.json")), DOM: Resp(200, fx("dom_page.html"))})
+    domains.urlscan_pass(conn, NOW, domains._clock() + 45, 1, "k")
+    p = build_payload(conn, now=NOW)
+    assert p["domains_total"] == dict(listed=3, baseline=1, new_24h=1, new_7d=1, linked=1)
+    assert [d["domain"] for d in p["domains"]] == ["fresh-drain.xyz", "no-scan.example"]       # newest first, baseline never listed
+    d = p["domains"][0]
+    assert set(d) == DOMAIN_KEYS and d["sources"] == ["scamsniffer", "metamask"] and d["first_seen"] == iso(NOW - 3600)
+    assert d["urlscan"] == dict(ip="188.114.97.3", asn="AS13335", asnname="CLOUDFLARENET - Cloudflare, Inc., US", country="US",
+                                title="Claim your airdrop", url="https://fresh-drain.xyz/claim", scanned_at=iso(1795949780), result_url=f"https://urlscan.io/result/{UUID}/")
+    assert p["domains"][1]["urlscan"] is None and p["domains"][1]["linked"] == []
+    # linked: the contract itself (0xaa), the payout wallet 0xbb -> its T2 drainer 0xd1; TRON contract; best tier first
+    got = [(x["chain"], x["address"], x["tier"], x["via"]) for x in d["linked"]]
+    assert got == [("eth", a(0xAA), "T1", "contract"), ("tron", TRON, "T1", "contract"), ("eth", a(0xD1), "T2", "payout")]
+    assert d["linked"][2]["page_address"] == a(0xBB) and "page_address" not in d["linked"][0]
+    c = {x["address"]: x for x in p["contracts"]}
+    assert c[a(0xAA)]["domains"] == [dict(domain="fresh-drain.xyz", first_seen=d["first_seen"], result_url=f"https://urlscan.io/result/{UUID}/")]
+    assert "domains" in c[a(0xD1)] and "domains" not in c[a(0x5E)]                 # only linked cases carry the block
+    json.dumps(p)
+
+
+def test_published_domains_are_capped(monkeypatch):
+    conn = db()
+    monkeypatch.setattr(domains, "MAX_DOMAINS_PUBLISHED", 4)
+    due(conn, *[f"d{i}.example" for i in range(9)])
+    assert [d["domain"] for d in build_payload(conn, now=NOW)["domains"]] == [f"d{i}.example" for i in range(4)]

@@ -1,0 +1,16 @@
+{
+"version": 2,
+"tolerance": 3,
+"fuzzylist": [
+"x.com"
+],
+"whitelist": [
+"opensea.io"
+],
+"blacklist": [
+"old-one.com",
+"metamask-only.com",
+"fresh-drain.xyz",
+"old-seven.com"
+]
+}

@@ -13,7 +13,7 @@ detectors must be explainable rule-by-rule. Full addresses/tx hashes everywhere 
 ```
 drainer-watch/
   drainerwatch/  __init__ __main__ cli constants util db rpc seeds scan detectors bytecode
-                 tokens prices enrich alerts render template.html
+                 tokens prices enrich alerts render domains template.html
   tests/         unit tests (synthetic logs/blocks), fixtures/sample_data.json
   data/          drainerwatch.sqlite (gitignored on main), contracts.csv, drains.csv
   site/          index.html (rendered), data.json
@@ -34,6 +34,12 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
 - TRON: full-node HTTP API: TronGrid `https://api.trongrid.io` with `TRONGRID_API_KEYS` (comma list, header
   `TRON-PRO-API-KEY`, round robin with cooldown on the credit limit, keys sent to TronGrid only), else keyless
   `https://tron-rpc.publicnode.com`; `TRON_API_URL` overrides.
+- Phishing domains (domains.py, context only, never an input of a tier): ScamSniffer
+  `.../scamsniffer/scam-database/main/blacklist/domains.json` (flat JSON list, ~360k, no dates) and MetaMask
+  `.../MetaMask/eth-phishing-detect/main/src/config.json` (`blacklist`, ~120k), each at most once per 6 h (ETag /
+  If-Modified-Since kept in `meta`), plus keyless `urlscan.io/api/v1/search/?q=page.domain:<d>&size=1`
+  (30 searches/min per IP; scans of the last 30 days). `URLSCAN_API_KEY` (optional, header `API-Key`, sent to urlscan.io
+  only) is needed for the DOM text (`/dom/<uuid>/`): keyless it answers 403 "not logged in".
 - Prices: CoinGecko simple price (keyless) for ETH, BNB, TRX; stablecoins = 1.0. Other tokens: amount only, usd=null.
 
 ## Ingestion (per chain, incremental cursor in `meta`)
@@ -242,11 +248,22 @@ approvals(chain,owner,spender,token,tx,block,ts)  -- rolling 7 d, pruned
 tokens(chain,address,symbol,decimals) · codes(chain,address,code_hash,size,skeleton,selectors JSON)
 tron_contracts(address,is_contract,size,kit,puller,origin,name,selectors,checked_at,abi JSON) · tron_fund(funder,recipient,amount,tx,ts,block)
 seeds(address,chain NULL,label,source,added) · meta(k,v)
+domains(domain PK,sources bitmask 1=scamsniffer 2=metamask,first_seen NULL|epoch,last_seen,listed 0/1) WITHOUT ROWID
+  -- first_seen NULL = already listed when that feed was first read (baseline); a real first_seen = first time the domain
+  -- appeared in a later diff of any feed (never "registered at"); last_seen = last change (new, re-listed, delisted)
+domain_scans(domain PK,checked_at,tries,uuid NULL,scanned_at,ip,asn,asnname,country,title,url,other_addrs NULL)
+  -- latest public urlscan scan; uuid NULL = urlscan had none (looked up twice at most); other_addrs = addresses on the
+  -- page that are not ours, NULL when the DOM text was not available
+domain_links(domain,chain,address,role contract|payout|deployer, PRIMARY KEY(domain,chain,address))
+  -- only addresses on the scanned page that already exist as a flagged contract, or as a payout wallet / deployer of a
+  -- Confirmed / Likely drainer (service sweeps and poisoning excluded)
 
 ## CLI
 `drainerwatch scan --chain C [--db shard]` (one chain into data/drainerwatch-C.sqlite + chain-local roll-up) · `drainerwatch merge SHARD...` (shards.py: scan-state tables replaced per chain, enrichment tables unioned, meta name:<chain>) · `drainerwatch finish` (roll-up, enrichment, freeze, exposure, alerts, render). CI: watch.yml matrix job per chain, then a merge job; gaps only when a chain is > GAP_AFTER_SEC (45 min) behind.
 `drainerwatch run [--chains eth,bsc,base,tron] [--max-blocks N] [--budget-sec S] [--env-file F]` (scan + detect + render)
 `drainerwatch loop --interval 60` (for a Linux box) · `drainerwatch render` · `drainerwatch seeds`
+`drainerwatch domains [--db F] [--budget-sec S] [--limit N] [--force]` (domain feeds + urlscan; `finish` runs the same step inside its own
+sub-budget DOMAINS_TIME_BOX = 70 s, never longer than the budget left minus 20 s; failures are logged, never raised)
 `drainerwatch backtest --chain eth --from-block A --to-block B` (no cursor change)
 Alerts (alerts.py): Telegram if `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` set, on new Confirmed / Likely only; else no-op.
 
@@ -264,6 +281,13 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
   "totals": {"tiers": {"T1": 0, "T2": 0, "T3": 0}, "victims_24h": 0, "usd_24h": 0, "usd_7d": 0, "drains_24h": 0, "poisoning": 0},
   "poisoning": [{"chain": "eth", "address": "0x…", "labels": [], "victims": 0, "first_seen": "", "last_seen": "", "cluster": null,
                  "code_class": "poisoner", "contract_name": null}],
+  "domains": [{"domain": "claim-airdrop.xyz", "sources": ["scamsniffer", "metamask"], "first_seen": "2026-11-29T08:00:00Z",
+               "urlscan": {"ip": "188.114.97.3", "asn": "AS13335", "asnname": "CLOUDFLARENET - Cloudflare, Inc., US", "country": "US",
+                           "title": "…", "url": "https://claim-airdrop.xyz/", "result_url": "https://urlscan.io/result/<uuid>/",
+                           "scanned_at": "2026-11-29T07:56:20Z"},          // null when urlscan has no scan
+               "linked": [{"chain": "eth", "address": "0x… (the case)", "tier": "T1", "via": "contract|payout|deployer",
+                           "page_address": "0x… (only when via != contract)"}]}],
+  "domains_total": {"listed": 0, "baseline": 0, "new_24h": 0, "new_7d": 0, "linked": 0},
   "contracts": [{"chain": "eth", "address": "0x…", "tier": "T1", "score": 90, "source": "detector|scamsniffer|local",
                  "family": "f_ab12cd or null", "family_name": "VerifyAccount / self-named \"X\" (not the real Y) / A/B contract / Unnamed code family ab12cd",
                  "family_name_source": "kit|contract_name|token_name|functions|hash", "labels": ["split_pull", "seed"], "first_seen": "", "last_seen": "",
@@ -279,7 +303,9 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
                                  "confidence": "high|medium"}],
                  "evidence": [{"type": "split_pull", "tx": "0x…", "ts": "", "detail": "human readable"}],
                  "cluster": "op_ab12cd34ef or null",
-                 "cross_chain": [{"chain": "bsc", "tier": "T2"}]}],
+                 "cross_chain": [{"chain": "bsc", "tier": "T2"}],
+                 "domains": [{"domain": "claim-airdrop.xyz", "first_seen": "2026-…Z", "result_url": "https://urlscan.io/result/<uuid>/"}]}],
+                 // `domains` exists only on a contract whose address (or payout wallet / deployer) was seen on a scanned page; ≤ 10
   "drains": [{"chain": "eth", "tx": "0x…", "ts": "", "victim": "0x…", "drainer": "0x…", "token": "0x…",
               "symbol": "USDT", "amount": "123.45", "usd": 123.45, "recipient": "0x…"}],
   "operators": [{"chain": "eth", "wallet": "0x…", "drainers": 0, "affiliates": 0, "usd": 0}],
@@ -307,6 +333,8 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
               "first_in": "2026-…Z", "last_in": "2026-…Z", "total_in_usd": 0.0, "n_in": 0}}
 }
 ```
+`domains`: the newest 300 listed non-baseline domains (first_seen desc), at most 5 `linked` cases each, best tier first; baseline domains
+(listed before we started watching, ~460k) are only counted. A domain never changes a rating (policy.py / codeclass.py do not read it).
 Limits: contracts ≤ 2000 (sorted tier, last_seen desc), drains last 500, evidence ≤ 20 per contract. `wallets`: addresses
 in `freezable`, then payout wallets of Confirmed / Likely subjects (by subject usd), then `operators`; ≤ 400 wallets, ≤ 50 inflows and
 ≤ 50 known outflows each (`n_in` / `total_in_usd` count every inflow). The web app opens a wallet case at
@@ -317,7 +345,7 @@ Vite + React + TypeScript + Tailwind + shadcn/ui, Recharts v3 through the shadcn
 Source Serif 4 font is self-hosted (no runtime CDN). Built in CI (`pages.yml`: `npm ci && npm run build` in `web/`)
 and copied over `site/` next to `data.json`, which the app fetches at runtime (`base: './'`). Layout (approved
 design V7): money flow hero, kit radar, case files (Confirmed and Strong open, Suspect collapsed, paged), latest
-drains and exchanges, method and scan coverage (lag and "not scanned" gaps per chain). `#chain:address` opens a
+drains and exchanges, method and scan coverage; the Analytics tab ends with the drainer-domain table (defanged text with a copy button, never a link; CSV export; linked-case chips) and the case file gets a "Domains seen with this address" block when `domains` is present (the template.html fallback does not render domains) (lag and "not scanned" gaps per chain). `#chain:address` opens a
 case spread; the search covers every address and transaction in data.json. Label names and explanations come from
 `template.html` (`web/scripts/vocab.mjs` at build time), so new labels are named in one place.
 Motion is limited to flow particles, radar sweep, page turn and a one-time address scramble; all off under

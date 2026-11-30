@@ -9,6 +9,7 @@ import { fmtAllowance } from '@/lib/analytics'
 import { TIERS, TIER_NAME, chainLong, chainShort, famSourceNote, kindText, labelInfo, roleInfo, viaText } from '@/lib/vocab'
 import { Addr, FullId, Tx, reduceMotion, tv } from './shared'
 import { WalletLink } from './nav'
+import { DomainName, UrlscanLink } from './Domains'
 
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 const MAX_TIMELINE_DAYS = 90
@@ -264,6 +265,13 @@ export default function CaseSpread({ c, model, onClose, onOpen }: { c: Case; mod
               <Freeze c={c} model={model} />
               <h4>Deployer</h4>
               <Deployer c={c} />
+              {c.domains?.length ? (
+                <>
+                  <h4>Domains seen with this address</h4>
+                  <ul className="links">{c.domains.map(d => <li key={d.domain}><DomainName domain={d.domain} /><span className="muted small">listed {fmtDay(d.first_seen)}</span><UrlscanLink url={d.result_url} /></li>)}</ul>
+                  <p className="meta">Phishing pages whose scan showed this address. Context only: it does not change the rating.</p>
+                </>
+              ) : null}
               <h4>Same {what} on other chains</h4>
               {twins.length ? (
                 <ul className="links">{twins.map(t => <li key={t.key}><button className="linkbtn" onClick={() => onOpen(t)}>{chainLong(t.chain)}, {TIER_NAME[t.tier].toLowerCase()}</button><span className="muted small">{fmtUSD(t.usd)} taken there</span></li>)}</ul>

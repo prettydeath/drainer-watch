@@ -122,6 +122,8 @@ export function buildModel(raw: DataJson): Model {
     freezable_total: raw.freezable_total,
     exposure_total_usd: raw.exposure_total_usd,
     wallets: raw.wallets,
+    domains: Array.isArray(raw.domains) ? raw.domains : undefined,
+    domains_total: raw.domains_total,
   }
   CHAINS = data.chains
   const gen = Date.parse(data.generated_at)

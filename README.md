@@ -77,7 +77,7 @@ A rating is an assessment for investigators, not a finding of fact.
 |---|---|
 | **Ethereum, BNB Chain, Base** | split pulls (one transaction or several, with operator and affiliate shares), kit approval amounts (MS Drainer and others), bait `Claim()` / `SecurityUpdate()` contracts and generated baits, one-shot spenders funded by a hub, millisecond permit deadlines, router swaps to someone else's wallet, EIP-7702 sweepers and batch approvals, owner takeovers, vanity drainer contracts |
 | **TRON** | VerifyAccount / OwnerCollector kit pulls, two-transaction 98/2 splits, `approve(10^46)` and ApproveAll, prefund-then-approve, Claimer baits, account permission takeovers, fixed-fee follow-ups |
-| **All chains** | operator clusters (drainers sharing payout wallets), cross-chain twins (same address and code), deployers and their funders, exchange deposits one hop after the drainer, freezable USDT / USDC balances, open approvals still at risk, address poisoning campaigns |
+| **All chains** | operator clusters (drainers sharing payout wallets), cross-chain twins (same address and code), deployers and their funders, exchange deposits one hop after the drainer, freezable USDT / USDC balances, open approvals still at risk, address poisoning campaigns, new phishing domains from public blocklists (context, never a rating) |
 
 Every rule, its thresholds and what it is worth on its own: [docs/detectors.md](docs/detectors.md).
 
@@ -99,7 +99,9 @@ flowchart LR
    bytecode against known kits. A rule that fires stores its transaction.
 3. **Rate.** The code classifier and the rating policy turn the evidence into Confirmed, Likely, Suspicious or address
    poisoning.
-4. **Publish.** `render` writes `data.json`; `pages.yml` builds the web app in `web/` and deploys it next to the data.
+4. **Domains.** Public phishing blocklists are diffed every 6 hours; urlscan.io's latest scan of each new domain gives its
+   hosting, and addresses on that page are matched against the ones already tracked.
+5. **Publish.** `render` writes `data.json`; `pages.yml` builds the web app in `web/` and deploys it next to the data.
    The full database and the large CSVs go to the `data-latest` release.
 
 Freezable balances, open approvals, deployers, exchange links and the scanner's limits: [docs/method.md](docs/method.md).
@@ -108,7 +110,7 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
 
 * **`data.json`**: <https://prettydeath.github.io/drainer-watch/data.json>, the dashboard's only input (format in
   [SPEC.md](SPEC.md)). Each address carries its evidence, payout wallets, deployer, exchange links, cluster, family name,
-  code class, freezable balances and open approvals; `poisoning` lists the poisoning campaigns; `drains` holds the latest
+  code class, freezable balances and open approvals; `poisoning` lists the poisoning campaigns; `domains` lists the newest phishing domains; `drains` holds the latest
   500 drains. The rating is stored in the `tier` field as a short code: `T1` Confirmed, `T2` Likely, `T3` Suspicious.
 * **Release `data-latest`**: [drainerwatch.sqlite.gz, contracts.csv.gz, drains.csv.gz](https://github.com/prettydeath/drainer-watch/releases/tag/data-latest),
   replaced on every run.
@@ -121,7 +123,9 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
 * Public RPC has gaps. When a chain falls far behind, the scanner jumps to the head and the skipped blocks are shown
   as not scanned.
 * Tokens without a price count as zero. Balances and allowances are snapshots with the time they were checked.
-* Phishing websites and the people behind them are out of scope. A deployer is never guessed.
+* Phishing domains come from public blocklists (ScamSniffer, MetaMask) and urlscan.io, and are tied to an address only when
+  that address appears on the page urlscan saw; many kits load it from a server, so links are sparse and a domain never changes a
+  rating. The people who run the phishing sites, and who they are, are out of scope. A deployer is never guessed.
 
 ## Run it yourself
 

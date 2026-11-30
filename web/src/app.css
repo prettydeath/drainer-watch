@@ -442,3 +442,7 @@ svg.gantt { display: block; font-size: 11px; }
 .kits > * { min-width: 0; } .scope-card { max-width: 100%; } @media (max-width: 1180px) { .scope-card { max-width: min(620px, 100%); } }
 .fam-grid > * { min-width: 0; } .fam h3, .fam .famsrc, .file h3 { overflow-wrap: anywhere; }
 .wl-drainers th { white-space: nowrap; }
+
+/* phishing domains: shown as text, never as links */
+.dom-name { overflow-wrap: anywhere; }
+.domchip { display: block; text-align: left; padding: 1px 0; }

@@ -47,6 +47,20 @@ SEEDS_REFRESH_SEC = 6 * 3600
 WA_RAW = "https://raw.githubusercontent.com/prettydeath/wallet-attribution/main/data/{name}.csv"
 WA_LOCAL_DEFAULT = r"C:\Claude code\wallet-attribution\data"
 LABELS_REFRESH_SEC = 24 * 3600
+# phishing-domain layer (domains.py): public blocklists + keyless urlscan.io, never fetches or runs a phishing site
+DOMAIN_FEEDS = {      # name -> (bit in domains.sources, url)
+    "scamsniffer": (1, "https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/domains.json"),
+    "metamask": (2, "https://raw.githubusercontent.com/MetaMask/eth-phishing-detect/main/src/config.json"),
+}
+DOMAIN_FEED_REFRESH_SEC = 6 * 3600
+DOMAIN_FEED_RETRY_SEC = 3600       # after a failed download
+DOMAIN_FEED_MAX_BYTES = 80 * 2 ** 20
+URLSCAN_PER_RUN = 15               # domains looked up per run (newest unchecked first)
+URLSCAN_TIME_BOX = 25              # seconds of urlscan.io traffic per run
+URLSCAN_PACE_SEC = 1.0
+URLSCAN_DOM_MAX_BYTES = 2 * 2 ** 20
+DOMAINS_TIME_BOX = 70              # whole domain step inside `finish` (feeds + urlscan)
+MAX_DOMAINS_PUBLISHED = 300        # data.json `domains`
 ETHERSCAN_V2 = "https://api.etherscan.io/v2/api"
 COINGECKO = "https://api.coingecko.com/api/v3/simple/price"
 

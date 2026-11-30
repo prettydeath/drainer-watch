@@ -77,6 +77,8 @@ export interface Contract {
   /** codeclass.classify(): drainer_code | legit_code | tiny | generic | eoa (poisoner rows are in `poisoning`) */
   code_class?: string | null
   cross_chain?: { chain: string; tier: Tier }[]
+  /** phishing domains whose page showed this address (only when linked) */
+  domains?: CaseDomain[]
   /** approvals to this spender that are still open (backend >= allowance check) */
   open_allowances?: OpenAllowance[]
   /** the spender has executed any pull */
@@ -183,6 +185,17 @@ export interface WalletAgg {
   n_in: number
 }
 
+/** phishing domain from the public blocklists (backend domains.py); never part of a rating */
+export interface DomainLink { chain: string; address: string; tier: Tier; via: 'contract' | 'payout' | 'deployer'; page_address?: string }
+export interface DomainScan {
+  ip: string | null; asn: string | null; asnname: string | null; country: string | null; title: string | null
+  url: string | null; result_url: string | null; scanned_at: string
+}
+export interface DomainRow { domain: string; sources: string[]; first_seen: string; urlscan: DomainScan | null; linked: DomainLink[] }
+export interface DomainsTotal { listed: number; baseline: number; new_24h: number; new_7d: number; linked: number }
+/** per case file: a domain whose page showed this address */
+export interface CaseDomain { domain: string; first_seen: string; result_url: string | null }
+
 export interface PoisoningRow {
   chain: string
   address: string
@@ -215,4 +228,7 @@ export interface DataJson {
   /** USD still pullable through open approvals, all subjects */
   exposure_total_usd?: number | null
   wallets?: Record<string, WalletAgg>
+  /** newest non-baseline phishing domains (absent before the domain layer) */
+  domains?: DomainRow[]
+  domains_total?: DomainsTotal
 }

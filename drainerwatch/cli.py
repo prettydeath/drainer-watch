@@ -1,4 +1,4 @@
-"""CLI: python -m drainerwatch <run|loop|scan|merge|finish|render|seeds|backtest>."""
+"""CLI: python -m drainerwatch <run|loop|scan|merge|finish|render|domains|seeds|backtest>."""
 import argparse
 import logging
 import sys
@@ -6,8 +6,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from . import alerts, enrich, exposure, famname, freeze, rollup, scan, seeds as seedmod
-from .constants import CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, WA_LOCAL_DEFAULT
+from . import alerts, domains, enrich, exposure, famname, freeze, rollup, scan, seeds as seedmod
+from .constants import CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DOMAINS_TIME_BOX, WA_LOCAL_DEFAULT
 from .db import connect
 from .prices import Prices
 from .render import WEB_DIST, render_all
@@ -146,6 +146,13 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
         retention.write_protect(conn)
     except Exception as e:  # noqa: BLE001 - best effort
         log.warning("protect list failed: %s", redact(e))
+    try:                                                 # phishing domains: public blocklists + urlscan, own sub-budget
+        left = budget_sec - (time.monotonic() - t0)
+        res = domains.run(conn, time_box=max(0, min(DOMAINS_TIME_BOX, left - 20)))   # keep 20 s for alerts + render
+        tick("domains")
+        log.info("domains: %s", res)
+    except Exception as e:  # noqa: BLE001 - best effort
+        log.warning("domains failed: %s", redact(e))
     try:
         alerts.notify(conn)
         tick("alerts")
@@ -242,6 +249,15 @@ def cmd_render(a):
     print("rendered site/index.html + site/data.json")
 
 
+def cmd_domains(a):
+    conn = connect(Path(a.db) if a.db else None)
+    res = domains.run(conn, time_box=a.budget_sec, force=a.force, limit=a.limit)
+    n = lambda q: conn.execute(q).fetchone()[0]      # noqa: E731
+    print(f"domains: {res}; listed {n('SELECT COUNT(*) FROM domains WHERE listed=1')}, non-baseline "
+          f"{n('SELECT COUNT(*) FROM domains WHERE first_seen IS NOT NULL')}, urlscan scans {n('SELECT COUNT(*) FROM domain_scans WHERE uuid IS NOT NULL')}, "
+          f"links {n('SELECT COUNT(*) FROM domain_links')}")
+
+
 def cmd_seeds(a):
     conn = connect()
     sd = seedmod.refresh(conn, force=True)
@@ -333,6 +349,12 @@ def main(argv=None):
     s.add_argument("dbs", nargs="+")
     s.set_defaults(fn=cmd_stats)
     sub.add_parser("render").set_defaults(fn=cmd_render)
+    s = sub.add_parser("domains", help="phishing-domain feeds + urlscan lookups (the same step `finish` runs)")
+    s.add_argument("--db", default=None)
+    s.add_argument("--budget-sec", type=int, default=DOMAINS_TIME_BOX)
+    s.add_argument("--limit", type=int, default=None, help="urlscan lookups (default URLSCAN_PER_RUN)")
+    s.add_argument("--force", action="store_true", help="ignore the 6 h feed interval")
+    s.set_defaults(fn=cmd_domains)
     sub.add_parser("seeds").set_defaults(fn=cmd_seeds)
     s = sub.add_parser("backtest")
     s.add_argument("--chain", default="eth", choices=list(CHAINS))

@@ -9,7 +9,8 @@ import { DAY, ago, fmtDay, fmtInt, fmtStamp, fmtTime, fmtUSD, mid, plural } from
 import type { Case, Model } from '@/lib/model'
 import type { Freezable, Tier } from '@/lib/types'
 import { TIER_NAME, TIER_ORDER, chainLong, chainShort, famSourceNote, labelInfo, roleInfo } from '@/lib/vocab'
-import { Addr, tv, useMedia } from './shared'
+import { Addr, download, tv, useMedia } from './shared'
+import { DrainerDomains } from './Domains'
 import { WalletLink, WalletNav } from './nav'
 
 const PAGE = 25
@@ -492,19 +493,6 @@ function PerChain({ rows }: { rows: DrainerRow[] }) {
 
 /* ---------------- page ---------------- */
 
-function download(name: string, text: string) {
-  try {
-    const url = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = name
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch { /* download unavailable */ }
-}
-
 export default function Analytics({ model, onOpen }: { model: Model; onOpen: (c: Case) => void }) {
   const [f, setF] = useState<Filter>(DEFAULT_FILTER)
   const small = useMedia('(max-width: 640px)')
@@ -578,6 +566,7 @@ export default function Analytics({ model, onOpen }: { model: Model; onOpen: (c:
           </div>
         </div>
       </section>
+      <DrainerDomains model={model} onOpen={onOpen} />
     </div>
   )
 }

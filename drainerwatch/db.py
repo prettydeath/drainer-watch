@@ -88,6 +88,19 @@ CREATE TABLE IF NOT EXISTS tron_fund (
     UNIQUE (tx)
 );
 CREATE INDEX IF NOT EXISTS ix_tron_fund_rcpt ON tron_fund(recipient, ts);
+-- phishing domains (domains.py): public blocklists; first_seen NULL = already listed when the feed was first read (baseline)
+CREATE TABLE IF NOT EXISTS domains (
+    domain TEXT PRIMARY KEY, sources INTEGER NOT NULL, first_seen INTEGER, last_seen INTEGER, listed INTEGER NOT NULL DEFAULT 1
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_domains_first ON domains(first_seen) WHERE first_seen IS NOT NULL;
+CREATE TABLE IF NOT EXISTS domain_scans (         -- latest public urlscan.io scan of a domain (uuid NULL = none found)
+    domain TEXT PRIMARY KEY, checked_at INTEGER, tries INTEGER DEFAULT 1, uuid TEXT, scanned_at INTEGER, ip TEXT, asn TEXT,
+    asnname TEXT, country TEXT, title TEXT, url TEXT, other_addrs INTEGER
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS domain_links (         -- addresses on the scanned page that are already in our data
+    domain TEXT NOT NULL, chain TEXT NOT NULL, address TEXT NOT NULL, role TEXT, PRIMARY KEY (domain, chain, address)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_dlinks_addr ON domain_links(chain, address);
 CREATE TABLE IF NOT EXISTS alerted (chain TEXT NOT NULL, address TEXT NOT NULL, tier TEXT, sent_at INTEGER,
     PRIMARY KEY (chain, address));
 """

@@ -10,7 +10,7 @@ import shutil
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import exposure, famname, freeze, wallets
+from . import domains, exposure, famname, freeze, wallets
 from .constants import CHAINS, DATA_DIR, ROOT, SITE_DIR, TEMPLATE
 from .scan import load_gaps
 from .db import meta_get
@@ -434,8 +434,12 @@ def build_payload(conn, now=None):
 
     frz, frz_total = freeze.payload(conn)
     wl = wallets.payload(conn, contracts, frz, ops[:200])
+    doms, doms_total, doms_by_case = domains.payload(conn, contracts, now)      # phishing domains: never part of a rating
+    for c in contracts:
+        if (c["chain"], c["address"]) in doms_by_case:
+            c["domains"] = doms_by_case[(c["chain"], c["address"])]
     return dict(generated_at=iso(now), chains=chains, totals=totals, contracts=contracts, poisoning=poisoning,
-                drains=drains, operators=ops[:200],
+                drains=drains, operators=ops[:200], domains=doms, domains_total=doms_total,
                 families=families, deployers=deployers, vasps=vasps, daily=days, clusters=clusters,
                 freezable=frz, freezable_total=frz_total, exposure_total_usd=exposure_total, wallets=wl)
 

@@ -22,7 +22,7 @@ export function useMedia(q: string) {
   return m
 }
 
-function copyText(v: string) {
+export function copyText(v: string) {
   try {
     navigator.clipboard?.writeText(v).catch(() => {})
   } catch {
@@ -118,4 +118,18 @@ export function useTheme(): ['light' | 'dark', () => void] {
       return n
     })
   return [theme, toggle]
+}
+
+/** CSV download (UTF-8 with BOM, opens in Excel) */
+export function download(name: string, text: string) {
+  try {
+    const url = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch { /* download unavailable */ }
 }

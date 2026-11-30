@@ -1,0 +1,25 @@
+{
+"results": [
+{
+"task": {
+"visibility": "public",
+"domain": "fresh-drain.xyz",
+"time": "2026-11-29T10:56:20.144Z",
+"uuid": "01a226f2-bf34-724c-a5d7-f40cfe80b69a",
+"url": "http://fresh-drain.xyz/"
+},
+"page": {
+"ip": "188.114.97.3",
+"title": "Claim your airdrop",
+"url": "https://fresh-drain.xyz/claim",
+"domain": "fresh-drain.xyz",
+"asnname": "CLOUDFLARENET - Cloudflare, Inc., US",
+"asn": "AS13335",
+"country": "US"
+},
+"_id": "01a226f2-bf34-724c-a5d7-f40cfe80b69a"
+}
+],
+"total": 1,
+"has_more": false
+}

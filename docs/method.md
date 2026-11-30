@@ -34,6 +34,31 @@ spender per visitor, funds it with gas and pulls later).
   payout wallet and forwarded to an exchange-labelled wallet within 72 h: probable deposit address, **medium**, both
   txs kept), `funding` (labelled funder of the deployer, high). `vasps[]` aggregates per entity for requests.
 
+## Phishing domains
+
+Context next to the on-chain data, never an input of a rating (`policy.py` and `codeclass.py` do not read it). Public sources only;
+a phishing site is never opened, fetched or executed by us.
+
+* **Sources.** ScamSniffer's `domains.json` (~360k names, no dates) and MetaMask's `eth-phishing-detect` `blacklist` (~120k). Each feed
+  is downloaded at most every 6 hours (ETag / If-Modified-Since). Names are normalised: lower case, scheme, path, port, `www.` and
+  `*.` removed, IDNA (punycode). A feed that shrinks to a fraction of itself is treated as a broken download and ignored.
+* **First seen means "first seen in a blocklist".** The first time a feed is read, everything in it is stored as baseline (no
+  first_seen; counted, never published). A domain gets a real first_seen only when it shows up in a later diff, so it dates the listing,
+  not the registration: a domain registered months ago and listed today is "new". A domain that was already in the other feed's baseline
+  stays baseline. Delisted domains are kept (a relisted one keeps its date) but are not published.
+* **urlscan.io.** Each run the newest 15 unchecked non-baseline domains are looked up with the keyless search
+  (`page.domain:<name>`, latest scan only: IP, ASN, country, page title, final URL, result link; no screenshots). The search only
+  reaches scans of the last 30 days and many new domains have none; those are looked up once more after a day. Requests are paced,
+  a 429 is waited out only when `Retry-After` fits the 45 s budget, and any failure just ends the pass.
+* **Linking.** The DOM text of that scan is read as text (2 MB cap, never executed) and every EVM and TRON address on it is matched
+  against what we already have: flagged contracts, and payout wallets and deployers of Confirmed / Likely drainers (service sweeps and
+  poisoning are excluded). Only matches are stored, plus how many other addresses the page had. Limits: urlscan hands out DOM text only
+  with an API key (`URLSCAN_API_KEY`; keyless it answers 403, so without the key there are no links at all); kits often load the
+  spender from their server after the page renders, so the DOM does not contain it; a link exists only if the address was already known
+  when the page was checked; and a domain is looked up once, so addresses we flag later are not added to old domains.
+* **Address search does not work keylessly.** Searching urlscan for a known drainer address returns nothing (the page-text and hash
+  fields are plan-gated; 8 ScamSniffer addresses gave no hit), so there is no reverse lookup from an address to domains.
+
 ## Scanning and limitations
 
 * **Backtest (2026-11-23).** `tests/backtest/` holds a blind backtest on 202 real ETH incidents (74 ScamSniffer /
