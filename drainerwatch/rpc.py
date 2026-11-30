@@ -11,6 +11,10 @@ LIMIT_MARKERS = ("limit", "too many", "range", "exceed", "timeout", "timed out",
                  "query returned more", "block range", "too large", "resource", "capacity")
 
 
+NULL_TRIES = 5          # null answers in a row before a block's receipts count as unavailable
+NULL_PAUSE_SEC = 0.3
+
+
 class RpcLimit(RuntimeError):
     """eth_getLogs refused or timed out: the caller must shrink the block range."""
 
@@ -187,11 +191,23 @@ class Rpc:
 
 
     # ---- receipts ----
+    def receipts_of(self, n, tries=NULL_TRIES):
+        """eth_getBlockReceipts for one block. A load-balanced public node (publicnode) sometimes answers null for a
+        block it does have (another backend behind the balancer), so null is retried; an empty block is [] not null.
+        Returns None only when every try came back null; RPC errors raise HttpError."""
+        for i in range(tries):
+            r = self.call("eth_getBlockReceipts", [hex(n)], retries=3)
+            if r is not None:
+                return r
+            if i + 1 < tries:
+                time.sleep(NULL_PAUSE_SEC)
+        return None
+
     def iter_receipts(self, a, b, deadline, size=10):
         """Yield (from, to, logs, txmeta) per chunk of blocks using eth_getBlockReceipts. logs = Transfer/Approval/
         ApprovalForAll logs in eth_getLogs shape; txmeta = {tx_hash: {from, to, block, created, status}} for EVERY tx
         in the block, so detectors never need eth_getTransactionByHash. A block whose receipts cannot be fetched after
-        a single retry is skipped with a warning (counted in errors), like a refused single-block getLogs."""
+        NULL_TRIES tries is skipped with a warning (counted in errors, never silently read as an empty block), like a refused single-block getLogs."""
         while a <= b and time.monotonic() < deadline:
             hi = min(b, a + size - 1)
             nums = list(range(a, hi + 1))
@@ -204,12 +220,16 @@ class Rpc:
             for n, r in zip(nums, res):
                 if r is None:
                     try:
-                        r = self.call("eth_getBlockReceipts", [hex(n)], retries=3)
+                        r = self.receipts_of(n)
                     except HttpError as e:
+                        r, why = None, e
+                    else:
+                        why = "node returned null"
+                    if r is None:
                         self.errors += 1
-                        log.warning("%s: receipts for block %s unavailable (%s); skipping block", self.chain, n, e)
+                        log.warning("%s: receipts for block %s unavailable (%s); skipping block", self.chain, n, why)
                         continue
-                lg, mt = split_receipts(r or [])
+                lg, mt = split_receipts(r)
                 logs += lg
                 meta.update(mt)
             yield a, hi, logs, meta

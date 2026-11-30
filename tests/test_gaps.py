@@ -231,3 +231,53 @@ def test_render_fields():
 def test_shard_merge_copies_gapfill_meta():
     from drainerwatch import shards
     assert "gapfill" in shards.META_PREFIXES and "gaps" in shards.META_PREFIXES
+
+
+# ---------- null receipts from a load-balanced public node (2026-11-30: 5,568 ETH blocks falsely lost) ----------
+class NullRpc:
+    """eth_getBlockReceipts answers null `nulls` times per block before the real (non-null) result."""
+    def __init__(self, nulls, receipts=()):
+        from drainerwatch.rpc import Rpc
+        self.rpc = Rpc("eth", url="http://x")
+        self.left, self.receipts = {}, list(receipts)
+        self.nulls = nulls
+
+        def call(method, params, retries=5):
+            n = int(params[0], 16)
+            self.left.setdefault(n, nulls)
+            if self.left[n] > 0:
+                self.left[n] -= 1
+                return None
+            return self.receipts
+        self.rpc.call = call
+        self.rpc.block_receipts = lambda nums, chunk=5: [None] * len(nums)
+
+
+def test_receipts_of_retries_null_and_gives_up_after_null_tries(monkeypatch):
+    from drainerwatch import rpc as R
+    monkeypatch.setattr(R, "NULL_PAUSE_SEC", 0)
+    assert NullRpc(R.NULL_TRIES - 1).rpc.receipts_of(5) == []
+    assert NullRpc(R.NULL_TRIES).rpc.receipts_of(5) is None
+
+
+def test_iter_receipts_null_is_an_error_never_an_empty_block(monkeypatch):
+    from drainerwatch import rpc as R
+    monkeypatch.setattr(R, "NULL_PAUSE_SEC", 0)
+    r = NullRpc(10 ** 6).rpc
+    out = list(r.iter_receipts(1, 3, time.monotonic() + 30, size=3))
+    assert out == [(1, 3, [], {})] and r.errors == 3            # skipped AND counted, so backfill keeps the interval
+    r = NullRpc(2).rpc
+    list(r.iter_receipts(1, 3, time.monotonic() + 30, size=3))
+    assert r.errors == 0
+
+
+def test_revive_once_returns_lost_to_pending_and_runs_once():
+    conn = connect(":memory:")
+    G.add_gap(conn, "eth", 100, 999, NOW)
+    G.add_gap(conn, "eth", 2000, 2099, NOW)
+    G.settle(conn, "eth", 100, 999, G.LOST, NOW)
+    assert G.counters(conn, "eth")["lost_blocks"] == 900
+    assert G.revive_once(conn, "eth", "t", NOW) == 900
+    assert pend(conn) == [(100, 999), (2000, 2099)] and G.counters(conn, "eth")["lost_blocks"] == 0
+    G.settle(conn, "eth", 100, 199, G.LOST, NOW)
+    assert G.revive_once(conn, "eth", "t", NOW) == 0 and G.counters(conn, "eth")["lost_blocks"] == 100

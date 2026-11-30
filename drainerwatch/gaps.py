@@ -15,6 +15,7 @@ from .util import HttpError, env, now_ts, redact
 log = logging.getLogger("drainerwatch.gaps")
 
 PENDING, LOST = "pending", "lost"
+REVIVE_NULL_RECEIPTS = ("eth", "base")      # receipts-source chains hit by the single-null probe (fixed 2026-11-30)
 # lower-case error texts of a node that no longer has the data; TRANSIENT markers win over them
 MISSING_MARKERS = ("header not found", "block not found", "pruned", "missing trie node", "block range is too old",
                    "too old", "history is not available", "historical state", "data is not available")
@@ -121,6 +122,25 @@ def age_out(conn, chain, head, now=None):
     return 0
 
 
+def revive_once(conn, chain, tag, now=None):
+    """One-time repair `tag`: lost intervals inside the horizon go back to pending and leave the lost counter (they
+    were marked lost on a single null answer, see Rpc.receipts_of). Returns the blocks revived."""
+    key = f"gaprevive:{chain}:{tag}"
+    if meta_get(conn, key):
+        return 0
+    gaps = load_gaps(conn, chain)
+    n = blocks(gaps, LOST)
+    if n:
+        meta_set(conn, f"gaps:{chain}", json.dumps(_norm([dict(g, state=PENDING, tries=0) if g["state"] == LOST else g
+                                                          for g in gaps])))
+        c = counters(conn, chain)
+        c["lost_blocks"] = max(0, c["lost_blocks"] - n)
+        meta_set(conn, f"gapfill:{chain}", json.dumps(c))
+        log.info("%s: %d lost gap blocks back to pending (%s)", chain, n, tag)
+    meta_set(conn, key, str(now or now_ts()))
+    return n
+
+
 def _retry(conn, chain, b):
     """Count a failed slice on the pending interval holding block b; returns the tries so far."""
     gaps, t = load_gaps(conn, chain), 0
@@ -214,6 +234,8 @@ def run_backfill(conn, chain, st, sec, rpc, sd, labels, prices, deadline, max_bl
             return bool(r and r.get("block_header"))
     else:
         from .scan import scan_chain
+        if chain in REVIVE_NULL_RECEIPTS:
+            revive_once(conn, chain, "null-receipts-2026-11-30")
         source = st.get("source") or (env("DRAINERWATCH_SOURCE", "") or cfg.get("source", "logs")).lower()
 
         def scan(a, b, dl):
@@ -224,8 +246,8 @@ def run_backfill(conn, chain, st, sec, rpc, sd, labels, prices, deadline, max_bl
         def probe(n):
             if rpc.call("eth_getBlockByNumber", [hex(n), False], retries=3) is None:
                 return False
-            if source == "receipts":
-                return rpc.call("eth_getBlockReceipts", [hex(n)], retries=3) is not None
+            if source == "receipts":           # one null is not proof: publicnode answers null now and then
+                return rpc.receipts_of(n) is not None
             rpc.call("eth_getLogs", [{"fromBlock": hex(n), "toBlock": hex(n), "topics": [LOG_TOPICS]}], retries=3)
             return True
     return backfill(conn, chain, st["head"], scan, _guard(probe), deadline - BACKFILL_RESERVE_SEC, speed, mb)
