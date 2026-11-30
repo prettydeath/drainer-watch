@@ -17,7 +17,8 @@ CHAINS = {
     "eth": dict(id=1, rpc_env="ETH_RPC_URL", rpc="https://ethereum-rpc.publicnode.com",
                 explorer="https://etherscan.io", native="ETH", max_blocks=150, block_sec=12, source="receipts", chunk=20, wa="ethereum", cg="ethereum", share=0.25),
     "bsc": dict(id=56, rpc_env="BSC_RPC_URL", rpc="https://bsc-rpc.publicnode.com",
-                explorer="https://bscscan.com", native="BNB", max_blocks=2400, block_sec=0.45, source="logs", chunk=100, wa="bsc", cg="binancecoin", share=0.5),
+                explorer="https://bscscan.com", native="BNB", max_blocks=2400, block_sec=0.45, source="logs", chunk=100, wa="bsc", cg="binancecoin", share=0.5,
+                backfill_max_age_sec=12 * 3600),
     "base": dict(id=8453, rpc_env="BASE_RPC_URL", rpc="https://base-rpc.publicnode.com",
                  explorer="https://basescan.org", native="ETH", max_blocks=4500, block_sec=0.2, source="receipts", chunk=60, receipts_chunk=20, wa="base", cg="ethereum", share=0.1),
     # TRON (TronGrid HTTP API, not JSON-RPC): own ingestion in tron_scan.py; ~3 s blocks -> ~200-300 blocks per 10-15 min
@@ -32,6 +33,7 @@ CHAINS = {
 # share: fraction of the run's scan budget; slices are cumulative in run order, so time a chain leaves unused goes to the
 # chains after it. Measured 2026-11-24 (warm cache): ETH 75 blocks ~70 s, Base 411 ~27 s, TRON 300 ~35 s, BSC (getLogs +
 # D2/D3 tx lookups) ~0.44 s per block, i.e. about real time: BSC runs last, takes what is left and records gaps.
+# backfill_max_age_sec (optional): pending gap blocks older than that become lost unprobed (public BSC node keeps ~14 h).
 DEFAULT_CHAIN_ORDER = "eth,base,tron,bsc"
 EVM_CHAINS = [c for c, cfg in CHAINS.items() if cfg.get("kind", "evm") == "evm"]
 # default block source per chain (measured 2026-11-23, 20 blocks each, see README "Block source"): receipts on ETH/Base
@@ -40,7 +42,10 @@ EVM_CHAINS = [c for c, cfg in CHAINS.items() if cfg.get("kind", "evm") == "evm"]
 INITIAL_BLOCKS = 300
 GAP_AFTER_SEC = 45 * 60
 CONFIRMATIONS = 2
-MAX_GAPS = 50                  # head-first scanning: skipped block ranges kept per chain (meta gaps:<chain>)
+GAP_HORIZON_SEC = 30 * 86400   # gap intervals (meta gaps:<chain>) older than this (by `at`) are dropped; pending ones count as lost
+BACKFILL_RESERVE_SEC = 30      # of the scan budget kept for roll-up + commit after the backfill
+BACKFILL_MIN_SEC = 10          # no backfill slice is started with less time left
+BACKFILL_MAX_TRIES = 3         # a backfill slice with RPC errors is retried this often, then accepted like a head scan does
 
 SCAMSNIFFER_URL = "https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/address.json"
 SEEDS_REFRESH_SEC = 6 * 3600

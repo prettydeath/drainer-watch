@@ -120,8 +120,9 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
 * Ratings are leads for investigation. Payout roles (operator, affiliate) and probable deposit addresses are inferred.
 * No traces: internal transactions and contracts created by factories are mostly invisible, so drains of native coins
   are under-counted.
-* Public RPC has gaps. When a chain falls far behind, the scanner jumps to the head and the skipped blocks are shown
-  as not scanned.
+* Public RPC has gaps. When a chain falls far behind, the scanner jumps to the head and keeps the skipped blocks as gaps. Each run backfills the newest
+  gaps with its leftover time. Blocks the public node no longer has (about 14 h of BSC history) are marked lost, and both
+  numbers are shown in the top bar.
 * Tokens without a price count as zero. Balances and allowances are snapshots with the time they were checked.
 * Phishing domains come from public blocklists (ScamSniffer, MetaMask) and urlscan.io, and are tied to an address only when
   that address appears on the page urlscan saw; many kits load it from a server, so links are sparse and a domain never changes a

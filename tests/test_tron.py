@@ -505,7 +505,7 @@ def test_plan_range_jumps_to_head_and_records_gap():
     meta_set(conn, "cursor:tron", 1000)
     a, b = scan.plan_range(conn, "tron", 5002, 300, now=T0)
     assert (a, b) == (4701, 5000)
-    assert scan.load_gaps(conn, "tron") == [{"from": 1001, "to": 4700, "at": T0}]
+    assert scan.load_gaps(conn, "tron") == [{"from": 1001, "to": 4700, "at": T0, "state": "pending"}]
     meta_set(conn, "cursor:tron", 5000)
     assert scan.plan_range(conn, "tron", 5102, 300) == (5001, 5100)        # keeping up: no new gap
     assert len(scan.load_gaps(conn, "tron")) == 1
@@ -515,15 +515,14 @@ def test_plan_range_jumps_to_head_and_records_gap():
     assert p["chains"]["tron"]["gaps"][0]["from"] == 1001
 
 
-def test_plan_range_fresh_db_and_cap():
+def test_plan_range_fresh_db_and_no_cap():
     conn = connect(":memory:")
     assert scan.plan_range(conn, "eth", 10_000, 100) == (9700, 9799)
-    from drainerwatch.constants import MAX_GAPS
     from drainerwatch.db import meta_set
-    for k in range(MAX_GAPS + 5):
+    for k in range(55):
         meta_set(conn, "cursor:eth", k * 1000)
         scan.plan_range(conn, "eth", k * 1000 + 600, 100)
-    assert len(scan.load_gaps(conn, "eth")) == MAX_GAPS
+    assert len(scan.load_gaps(conn, "eth")) == 55          # the old 50-interval cap is gone
 
 
 def test_describe_tron_types():

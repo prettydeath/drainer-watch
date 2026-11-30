@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import domains, exposure, famname, freeze, wallets
 from .constants import CHAINS, DATA_DIR, ROOT, SITE_DIR, TEMPLATE
-from .scan import load_gaps
+from .gaps import blocks as gap_blocks_of, counters as gap_counters, load_gaps
 from .db import meta_get
 from .util import iso, now_ts
 
@@ -242,12 +242,13 @@ def build_payload(conn, now=None):
             continue
         head = int(meta_get(conn, f"head:{ch}", cur) or cur)
         sc = meta_get(conn, f"scan_at:{ch}")
-        gaps = load_gaps(conn, ch)
+        gaps, gc = load_gaps(conn, ch), gap_counters(conn, ch)
         chains[ch] = dict(cursor_block=int(cur), head_block=head, lag_blocks=max(0, head - int(cur)),
                           last_scan_at=iso(int(sc)) if sc else "", explorer=cfg["explorer"],
                           tx_path=cfg.get("tx_path", "tx"), native=cfg.get("native"), block_sec=cfg.get("block_sec"),
-                          gaps=[dict(g, at=iso(g.get("at"))) for g in gaps[-20:]],
-                          gap_blocks=sum(max(0, int(g["to"]) - int(g["from"]) + 1) for g in gaps))
+                          gaps=[{"from": g["from"], "to": g["to"], "at": iso(g["at"]), "state": g["state"]} for g in gaps[-20:]],
+                          gap_blocks=gap_blocks_of(gaps), gap_lost_blocks=gc["lost_blocks"],
+                          gap_filled_blocks=gc["filled_blocks"])
         if meta_get(conn, f"keyless:{ch}") == "1":
             chains[ch]["note"] = "TronGrid without an API key: reduced block coverage per run"
 

@@ -636,7 +636,8 @@ def scan_tron(conn, seeds, labels, prices, max_blocks=None, deadline=None, rpc=N
         if keyless:
             mb = min(mb, cfg.get("max_blocks_keyless", mb))      # ~300 credits/s per IP without a key
         start, end = plan_range(conn, CHAIN, head, mb)
-    meta_set(conn, f"head:{CHAIN}", head)
+    if persist_cursor:                  # a backfill / backtest range never moves head, cursor or scan_at
+        meta_set(conn, f"head:{CHAIN}", head)
     if persist_cursor and not meta_get(conn, f"cursor:{CHAIN}"):
         meta_set(conn, f"cursor:{CHAIN}", start - 1)     # the chain is listed (with its lag) even if nothing was fetched
     st = ctx.stats

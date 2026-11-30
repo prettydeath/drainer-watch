@@ -83,8 +83,13 @@ a phishing site is never opened, fetched or executed by us.
 * **Head-first scanning.** A run takes up to `max_blocks` (about 15 min of each chain: ETH 150, Base 4 500 at 0.2 s
   blocks, BSC 2 400 at 0.45 s, TRON 600) and stops at its time budget; the next run continues from the cursor. Only when
   a chain is more than 45 min of chain time behind does the next run jump to the head and record the skipped range
-  (`data.json` `chains[c].gaps` / `gap_blocks`, "not scanned: N blocks" in the top bar). Skipped ranges are not
-  back-filled automatically. On the free public RPC (publicnode) Base and BSC are latency-bound (measured locally
+  (`data.json` `chains[c].gaps` / `gap_blocks`, "not scanned yet: N blocks" in the top bar). Skipped ranges are kept
+  as merged intervals (30 days, no count cap) and **backfilled**: after the head scan a run spends its leftover time
+  budget (minus 30 s for roll-up and commit) on the newest pending interval, scanning from its newest end without
+  touching the cursor; it is skipped when the head scan itself is more than one run behind or failed. An interval whose
+  blocks the public node no longer serves ("pruned", "missing trie node", "header not found") is marked **lost**, and
+  BSC pending blocks older than 12 h are marked lost without probing; timeouts and 429 never mark anything lost
+  (`gap_lost_blocks`, `gap_filled_blocks`). On the free public RPC (publicnode) Base and BSC are latency-bound (measured locally
   2026-11-24: Base 3.2-4.0 blocks/s with receipts against 5 produced per second; BSC 2.5 blocks/s with getLogs against
   2.2); if a chain cannot keep up, set `BASE_RPC_URL` / `BSC_RPC_URL` (repository secrets, already passed to the jobs)
   to a faster endpoint.

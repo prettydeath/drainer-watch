@@ -1,7 +1,7 @@
 // Data contract of site/data.json, produced by drainerwatch/render.py (build_payload). See SPEC.md.
 export type Tier = 'T1' | 'T2' | 'T3'
 
-export interface Gap { from: number; to: number; at: string }
+export interface Gap { from: number; to: number; at: string; state?: 'pending' | 'lost' }
 
 export interface ChainInfo {
   cursor_block: number
@@ -14,6 +14,8 @@ export interface ChainInfo {
   block_sec?: number | null
   gaps?: Gap[]
   gap_blocks?: number
+  gap_lost_blocks?: number
+  gap_filled_blocks?: number
   note?: string
 }
 

@@ -10,13 +10,14 @@ from .constants import (GAP_AFTER_SEC, ALLOWLIST, ALLOWLIST_CSV, APPROVAL_KEEP_S
                         MALICIOUS_CATEGORIES, CHAINS, CONFIRMATIONS, D8_MAX_LOOKUPS, D8_MAX_SPENDER_NONCE,
                         D8_MIN_VICTIM_NONCE, DUST_APPROVE_MAX_WEI, EMERGENCY_GAS_KEEP, EMERGENCY_GAS_MAX_USD,
                         EMERGENCY_GAS_WINDOW_SEC, GEN_BACK_WINDOW, KIT_PUBLIC_CONTRACTS, KIT_ROUTER_XTX_SEC,
-                        GEN_FRESH_SEC, GEN_MAX_USES, INITIAL_BLOCKS, MAX_GAPS, KIT_APPROVAL_AMOUNTS, KIT_DEPOSIT_GAS,
+                        GEN_FRESH_SEC, GEN_MAX_USES, INITIAL_BLOCKS, KIT_APPROVAL_AMOUNTS, KIT_DEPOSIT_GAS,
                         KIT_DEPOSIT_MAX_NONCE, KIT_DEPOSIT_MIN_SHARE, MIN_USD, MS_NEW_SELECTORS, MS_WITHDRAW_SELECTORS,
                         ONESHOT_FUND_WINDOW, ONESHOT_MAX_NONCE, ONESHOT_RETURN_GASES, ONESHOT_RETURN_WINDOW,
                         PERMIT2, PERMIT_SELECTORS, PHISH_MULTICALL_SELECTORS, SEL_INCREASE_ALLOWANCE, REDFLAG_SELECTORS, SEL_MS_NEW_DEPOSIT, SEL_MULTICALL_DEADLINE,
                         SEL_P2_TRANSFER_FROM, SEL_P2_TRANSFER_FROM_BATCH, SEL_R02_EXACT_INPUT_SINGLE, SEL_TRANSFER_FROM,
                         SEL_V3_EXACT_INPUT_SINGLE, SWAP_V2_ETH_IN_SELECTORS, SWAP_V2_SELECTORS, XSPLIT_MAX_GAP, ZERO)
 from .db import add_evidence, meta_get, meta_set
+from .gaps import add_gap, load_gaps  # noqa: F401 - load_gaps is re-exported
 from .seeds import load_allowlist
 from .rpc import Rpc, parse_logs
 from .tokens import Tokens, fmt_amount
@@ -1271,7 +1272,7 @@ def prefetch(gen):
 def plan_range(conn, chain, head, max_blocks, now=None):
     """Head-first block range for one run: [cursor + 1, cursor + max_blocks] while the scanner keeps up; when the lag
     exceeds one run's worth of blocks the cursor jumps to head - max_blocks and the skipped range is recorded as a gap
-    (meta gaps:<chain>, newest last, capped at MAX_GAPS) so the dashboard can say honestly what was not scanned.
+    (gaps.py: meta gaps:<chain>; the scan job backfills it newest first) so the dashboard can say honestly what was not scanned.
     Fresh databases start INITIAL_BLOCKS behind the head (not a gap)."""
     tip = head - CONFIRMATIONS
     cur = meta_get(conn, f"cursor:{chain}")
@@ -1289,21 +1290,6 @@ def plan_range(conn, chain, head, max_blocks, now=None):
     return start, min(tip, start + max_blocks - 1)
 
 
-def add_gap(conn, chain, a, b, now=None):
-    if b < a:
-        return
-    gaps = load_gaps(conn, chain)
-    gaps.append({"from": a, "to": b, "at": now or now_ts()})
-    meta_set(conn, f"gaps:{chain}", json.dumps(gaps[-MAX_GAPS:]))
-
-
-def load_gaps(conn, chain):
-    try:
-        return list(json.loads(meta_get(conn, f"gaps:{chain}", "[]") or "[]"))
-    except ValueError:
-        return []
-
-
 def scan_chain(conn, chain, seeds, labels, prices, max_blocks=None, deadline=None, rpc=None, start=None, end=None,
                persist_cursor=True, source=None, code_cache=None, family_index=None):
     """Scan from the stored cursor (or [start, end] for backtest). Returns a stats dict.
@@ -1317,7 +1303,8 @@ def scan_chain(conn, chain, seeds, labels, prices, max_blocks=None, deadline=Non
     head = rpc.block_number()
     if start is None:
         start, end = plan_range(conn, chain, head, max_blocks or cfg["max_blocks"])
-    meta_set(conn, f"head:{chain}", head)
+    if persist_cursor:                  # a backfill / backtest range never moves head, cursor or scan_at
+        meta_set(conn, f"head:{chain}", head)
     st = ctx.stats
     st["head"], st["start"] = head, start
     done = start - 1

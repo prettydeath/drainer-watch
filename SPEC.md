@@ -46,7 +46,8 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
 - First run starts at `latest - initial_blocks` (default 300). Each run processes up to
   `--max-blocks` (default eth 100, base 450, bsc 2000, tron 300) within `--budget-sec`; lag is reported, not hidden.
 - Head-first: when the lag exceeds one run's `max_blocks`, the cursor jumps to `head - max_blocks` and the skipped
-  range is stored in `meta gaps:<chain>` (last 50) and published as `chains[c].gaps` / `gap_blocks` ("not scanned").
+  range is stored in `meta gaps:<chain>` as merged non-overlapping intervals `{from, to, at, state}` (state `pending` | `lost`; no count cap, dropped after GAP_HORIZON_SEC = 30 days by `at`, a dropped pending one counts as lost; old entries without state are pending) and published as `chains[c].gaps` (newest 20) / `gap_blocks` (pending, all) / `gap_lost_blocks` / `gap_filled_blocks` (running totals from `meta gapfill:<chain>` = `{filled_blocks, lost_blocks, last_at}`).
+- Backfill (`gaps.py`, in the `scan` job after the head scan): with the budget left (minus BACKFILL_RESERVE_SEC = 30 s) the NEWEST pending interval is scanned from its newest end with `persist_cursor=False` (cursor, head and scan_at never move; evidence is insert-or-ignore with block timestamps, so order does not matter), then shrunk. Not run when the head scan failed or its lag exceeds one run's `max_blocks`. A block the node cannot serve (null header / receipts, "pruned", "missing trie node", "header not found", "block range is too old"; list in `gaps.MISSING_MARKERS`) marks the older part of the interval `lost`; timeouts / 429 never do. `CHAINS[c].backfill_max_age_sec` (BSC 12 h) marks older pending blocks lost unprobed.
 - TRON (`tron_scan.py`): `getblockbylimitnext` (all txs with type, owner, calldata, call value, fee limit, signatures)
   + `gettransactioninfobyblocknum` per block (TRC-20 Transfer/Approval logs, fee, internal TRX), chunks of 20 blocks.
   Addresses are stored in base58 (`T…`); contract info (`getcontractinfo`: runtime + origin) cached in `tron_contracts`.
@@ -259,7 +260,7 @@ domain_links(domain,chain,address,role contract|payout|deployer, PRIMARY KEY(dom
   -- Confirmed / Likely drainer (service sweeps and poisoning excluded)
 
 ## CLI
-`drainerwatch scan --chain C [--db shard]` (one chain into data/drainerwatch-C.sqlite + chain-local roll-up) · `drainerwatch merge SHARD...` (shards.py: scan-state tables replaced per chain, enrichment tables unioned, meta name:<chain>) · `drainerwatch finish` (roll-up, enrichment, freeze, exposure, alerts, render). CI: watch.yml matrix job per chain, then a merge job; gaps only when a chain is > GAP_AFTER_SEC (45 min) behind.
+`drainerwatch scan --chain C [--db shard]` (one chain into data/drainerwatch-C.sqlite + chain-local roll-up) · `drainerwatch merge SHARD...` (shards.py: scan-state tables replaced per chain, enrichment tables unioned, meta name:<chain>) · `drainerwatch finish` (roll-up, enrichment, freeze, exposure, alerts, render). CI: watch.yml matrix job per chain, then a merge job; gaps only when a chain is > GAP_AFTER_SEC (45 min) behind; each scan job then backfills them with its leftover budget.
 `drainerwatch run [--chains eth,bsc,base,tron] [--max-blocks N] [--budget-sec S] [--env-file F]` (scan + detect + render)
 `drainerwatch loop --interval 60` (for a Linux box) · `drainerwatch render` · `drainerwatch seeds`
 `drainerwatch domains [--db F] [--budget-sec S] [--limit N] [--force]` (domain feeds + urlscan; `finish` runs the same step inside its own
@@ -277,7 +278,8 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
   "generated_at": "2026-11-23T10:00:00Z",
   "chains": {"eth": {"cursor_block": 0, "head_block": 0, "lag_blocks": 0, "last_scan_at": "", "explorer": "https://etherscan.io",
                      "tx_path": "tx", "native": "ETH", "block_sec": 12, "gap_blocks": 0,
-                     "gaps": [{"from": 0, "to": 0, "at": "2026-11-24T10:00:00Z"}]}},
+                     "gap_lost_blocks": 0, "gap_filled_blocks": 0,
+                     "gaps": [{"from": 0, "to": 0, "at": "2026-11-24T10:00:00Z", "state": "pending"}]}},
   "totals": {"tiers": {"T1": 0, "T2": 0, "T3": 0}, "victims_24h": 0, "usd_24h": 0, "usd_7d": 0, "drains_24h": 0, "poisoning": 0},
   "poisoning": [{"chain": "eth", "address": "0x…", "labels": [], "victims": 0, "first_seen": "", "last_seen": "", "cluster": null,
                  "code_class": "poisoner", "contract_name": null}],
@@ -345,7 +347,7 @@ Vite + React + TypeScript + Tailwind + shadcn/ui, Recharts v3 through the shadcn
 Source Serif 4 font is self-hosted (no runtime CDN). Built in CI (`pages.yml`: `npm ci && npm run build` in `web/`)
 and copied over `site/` next to `data.json`, which the app fetches at runtime (`base: './'`). Layout (approved
 design V7): money flow hero, kit radar, case files (Confirmed and Strong open, Suspect collapsed, paged), latest
-drains and exchanges, method and scan coverage; the Analytics tab ends with the drainer-domain table (defanged text with a copy button, never a link; CSV export; linked-case chips) and the case file gets a "Domains seen with this address" block when `domains` is present (the template.html fallback does not render domains) (lag and "not scanned" gaps per chain). `#chain:address` opens a
+drains and exchanges, method and scan coverage; the Analytics tab ends with the drainer-domain table (defanged text with a copy button, never a link; CSV export; linked-case chips) and the case file gets a "Domains seen with this address" block when `domains` is present (the template.html fallback does not render domains) (lag and "not scanned yet / lost / filled" gap blocks per chain). `#chain:address` opens a
 case spread; the search covers every address and transaction in data.json. Label names and explanations come from
 `template.html` (`web/scripts/vocab.mjs` at build time), so new labels are named in one place.
 Motion is limited to flow particles, radar sweep, page turn and a one-time address scramble; all off under

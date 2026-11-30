@@ -6,7 +6,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from . import alerts, domains, enrich, exposure, famname, freeze, rollup, scan, seeds as seedmod
+from . import alerts, domains, enrich, exposure, famname, freeze, gaps, rollup, scan, seeds as seedmod
 from .constants import CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DOMAINS_TIME_BOX, WA_LOCAL_DEFAULT
 from .db import connect
 from .prices import Prices
@@ -46,8 +46,9 @@ def summarize(conn, stats):
     return "\n".join(lines)
 
 
-def scan_chains(conn, chains, max_blocks, budget_sec, source=None, t0=None, share=0.85):
-    """Scan `chains` one after another inside `share` of the budget. Returns (stats, rpcs, seeds, labels, prices)."""
+def scan_chains(conn, chains, max_blocks, budget_sec, source=None, t0=None, share=0.85, backfill=False):
+    """Scan `chains` one after another inside `share` of the budget; backfill=True spends what is left of a chain's slice
+    on its pending gaps (gaps.py). Returns (stats, rpcs, seeds, labels, prices)."""
     t0 = t0 or time.monotonic()
     sd = seedmod.refresh(conn)
     enrich.refresh_labels(conn, chains)
@@ -60,13 +61,21 @@ def scan_chains(conn, chains, max_blocks, budget_sec, source=None, t0=None, shar
     for i, ch in enumerate(chains):
         deadline = t0 + scan_budget * sum(shares[:i + 1]) / sum(shares)    # cumulative: unused time rolls forward
         try:
+            ts = time.monotonic()
             if CHAINS[ch].get("kind") == "tron":
                 from . import tron_scan
-                stats[ch] = tron_scan.scan_tron(conn, sd, labels, prices, max_blocks=max_blocks, deadline=deadline)
-                continue
-            rpcs[ch] = Rpc(ch)
-            stats[ch] = scan.scan_chain(conn, ch, sd, labels, prices, max_blocks=max_blocks, deadline=deadline, rpc=rpcs[ch],
-                                        source=source)
+                from .tron import TronRpc
+                rpc = TronRpc()
+                stats[ch] = tron_scan.scan_tron(conn, sd, labels, prices, max_blocks=max_blocks, deadline=deadline, rpc=rpc)
+            else:
+                rpc = rpcs[ch] = Rpc(ch)
+                stats[ch] = scan.scan_chain(conn, ch, sd, labels, prices, max_blocks=max_blocks, deadline=deadline, rpc=rpc,
+                                            source=source)
+            if backfill:
+                try:
+                    gaps.run_backfill(conn, ch, stats[ch], time.monotonic() - ts, rpc, sd, labels, prices, deadline, max_blocks)
+                except Exception as e:  # noqa: BLE001 - the head scan result stays
+                    log.warning("%s: backfill failed: %s", ch, redact(e))
         except Exception as e:  # noqa: BLE001 - one chain failing must not stop the others
             log.error("%s: scan failed: %s", ch, redact(e))
             stats[ch] = e
@@ -187,7 +196,7 @@ def cmd_scan(a):
     log.info("%s: retention took %.1f s", chain, time.monotonic() - t1)
     t0 = time.monotonic()
     stats, rpcs, sd, labels, prices = scan_chains(conn, [chain], a.max_blocks, a.budget_sec, source=a.source, t0=t0,
-                                                  share=1.0)
+                                                  share=1.0, backfill=True)
     rollup.rollup(conn, sd, labels)
     st = stats[chain]
     if not isinstance(st, Exception):
