@@ -97,7 +97,7 @@ svg.scope { width: 100%; min-width: 340px; height: auto; display: block; }
 .scope .ring { fill: none; stroke: var(--rule); }
 .scope .ring.outer { stroke: var(--border); }
 .scope .spoke { stroke: var(--rule); stroke-dasharray: 2 4; }
-.scope .sector-label { font-size: 15px; fill: var(--foreground); font-style: italic; }
+.scope .sector-label { font-size: 14px; fill: var(--foreground); font-style: italic; }
 .scope .ring-label { font-size: 12px; fill: var(--muted-foreground); }
 .scope .blip { cursor: pointer; }
 .scope .blip circle.core { stroke: var(--card); stroke-width: 1.5; }
@@ -120,7 +120,7 @@ svg.scope { width: 100%; min-width: 340px; height: auto; display: block; }
 .act .ring7 { height: 92px; position: relative; }
 .act .ring7 .c { position: absolute; inset: 0; display: grid; place-items: center; }
 .members { border-top: 1px solid var(--rule); margin-top: 4px; }
-.member { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; align-items: center; line-height: 28px; border-bottom: 1px solid var(--rule); cursor: pointer; font-size: 14px; }
+.member { display: grid; grid-template-columns: 5.8em minmax(0, 1fr) auto; gap: 8px; align-items: center; line-height: 28px; border-bottom: 1px solid var(--rule); cursor: pointer; font-size: 14px; }
 .member:last-child { border-bottom: 0; }
 .member:hover { background: var(--muted); }
 .member .t { font-weight: 700; font-size: 13px; color: var(--tc); }

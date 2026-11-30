@@ -8,6 +8,7 @@ import { TIER_NAME, chainShort, famSourceNote } from '@/lib/vocab'
 import { Addr, reduceMotion, tv } from './shared'
 
 const MAX_BLIPS_PER_FAMILY = 120
+const LABEL_PAD = 24
 
 function Scope({ fams, now, onOpen }: { fams: Family[]; now: number; onOpen: (c: Case) => void }) {
   const S = 520, C = S / 2, R0 = 26, R1 = C - 44, PERIOD = 6000
@@ -44,25 +45,45 @@ function Scope({ fams, now, onOpen }: { fams: Family[]; now: number; onOpen: (c:
     })
     return () => scope.revert()
   }, [blips])
+  // sector labels: split by side, then pushed apart vertically so no two overlap (pie-label style); a label that
+  // cannot fit on its side is left out (the sector still has its marks, every family is listed in the cards)
+  const labels = useMemo(() => {
+    const GAP = 20, TOP = -LABEL_PAD + 8, BOT = S + LABEL_PAD - 8, lr = R1 + 20
+    const cap = Math.floor((BOT - TOP) / GAP) + 1
+    const all = fams.map((f, i) => {
+      const am = (((i + 0.5) * seg - 90) * Math.PI) / 180
+      const name = f.name.replace('Code family ', 'Family ').replace(' approval kit', '').replace('MS generated bait', 'MS generated')
+      return { key: f.key || '_', i, right: Math.cos(am) >= 0, y: C + lr * Math.sin(am), x: 0, text: name.length > 22 ? name.slice(0, 21) + '…' : name }
+    })
+    const out: typeof all = []
+    for (const right of [true, false]) {
+      const side = all.filter(l => l.right === right).sort((p, q) => p.i - q.i).slice(0, cap).sort((p, q) => p.y - q.y)
+      for (let k = 0; k < side.length; k++) side[k].y = Math.max(side[k].y, k ? side[k - 1].y + GAP : TOP)
+      for (let k = side.length - 1; k >= 0; k--) side[k].y = Math.min(side[k].y, k < side.length - 1 ? side[k + 1].y - GAP : BOT)
+      for (const l of side) {
+        const dy = Math.min(lr, Math.abs(l.y - C))
+        l.x = C + (right ? 1 : -1) * (Math.sqrt(lr * lr - dy * dy) + 6)
+      }
+      out.push(...side)
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fams])
   const shown = fams.reduce((s, f) => s + Math.min(MAX_BLIPS_PER_FAMILY, f.contracts.length), 0)
   const total = fams.reduce((s, f) => s + f.contracts.length, 0)
   return (
     <>
-      <svg ref={svg} className="scope" viewBox={`-74 0 ${S + 148} ${S}`} role="img" aria-label="Drainers by kit family and time since their last drain">
+      <svg ref={svg} className="scope" viewBox={`-165 ${-LABEL_PAD} ${S + 330} ${S + 2 * LABEL_PAD}`} role="img" aria-label="Drainers by kit family and time since their last drain">
         <defs><linearGradient id="sweepg7" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="var(--sweep)" stopOpacity="0" /><stop offset="1" stopColor="var(--sweep)" stopOpacity=".22" /></linearGradient></defs>
         <circle className="ring outer" cx={C} cy={C} r={R1 + 6} />
         {rings.map(([t, l]) => <g key={l}><circle className="ring" cx={C} cy={C} r={rOf(t)} /><text className="ring-label" x={C + 4} y={C - rOf(t) - 3}>{l}</text></g>)}
-        {fams.map((f, i) => {
-          const a = ((i * seg - 90) * Math.PI) / 180, am = (((i + 0.5) * seg - 90) * Math.PI) / 180, lr = R1 + 22
-          return (
-            <g key={f.key || '_'}>
-              {fams.length > 1 ? <line className="spoke" x1={C + R0 * Math.cos(a)} y1={C + R0 * Math.sin(a)} x2={C + (R1 + 6) * Math.cos(a)} y2={C + (R1 + 6) * Math.sin(a)} /> : null}
-              <text className="sector-label" x={C + lr * Math.cos(am)} y={C + lr * Math.sin(am)} dy="0.35em" textAnchor={Math.abs(Math.cos(am)) < 0.3 ? 'middle' : Math.cos(am) > 0 ? 'start' : 'end'}>
-                {(n => (n.length > 24 ? n.slice(0, 23) + '…' : n))(f.name.replace('Code family ', 'Family ').replace(' approval kit', '').replace('MS generated bait', 'MS generated'))}
-              </text>
-            </g>
-          )
-        })}
+        {fams.length > 1 ? fams.map((f, i) => {
+          const a = ((i * seg - 90) * Math.PI) / 180
+          return <line key={f.key || '_'} className="spoke" x1={C + R0 * Math.cos(a)} y1={C + R0 * Math.sin(a)} x2={C + (R1 + 6) * Math.cos(a)} y2={C + (R1 + 6) * Math.sin(a)} />
+        }) : null}
+        {labels.map(l => (
+          <text key={l.key} className="sector-label" x={l.x} y={l.y} dy="0.35em" textAnchor={l.right ? 'start' : 'end'}>{l.text}</text>
+        ))}
         <g className="sweep" style={{ transformOrigin: `${C}px ${C}px` }}>
           <path d={`M${C},${C} L${C},${C - R1 - 6} A${R1 + 6},${R1 + 6} 0 0,1 ${C + (R1 + 6) * Math.sin(Math.PI / 5)},${C - (R1 + 6) * Math.cos(Math.PI / 5)} Z`} fill="url(#sweepg7)" transform={`rotate(-36 ${C} ${C})`} />
           <line x1={C} y1={C} x2={C} y2={C - R1 - 6} stroke="var(--sweep)" strokeWidth="1.5" strokeOpacity=".8" />
@@ -82,6 +103,8 @@ function Scope({ fams, now, onOpen }: { fams: Family[]; now: number; onOpen: (c:
   )
 }
 
+// the profile cell is ~165 px wide: two-word axis names are cut to one word on the radar (tooltip keeps the full name)
+const AXIS_SHORT: Record<string, string> = { 'Signed swap': 'Swap', 'Bait payable': 'Bait', 'Split payout': 'Split' }
 const radarConfig = { value: { label: 'Uses it', color: 'var(--chart-1)' } } satisfies ChartConfig
 const ringConfig = { v: { label: 'Activity', color: 'var(--chart-1)' } } satisfies ChartConfig
 
@@ -106,9 +129,9 @@ function FamilyCard({ f, maxD7, onOpen }: { f: Family; maxD7: number; onOpen: (c
       <div className="profile">
         {f.axes >= 3 ? (
           <ChartContainer config={radarConfig} className="aspect-auto h-[176px] w-full min-w-0" initialDimension={{ width: 260, height: 176 }}>
-            <RadarChart accessibilityLayer data={f.profile} outerRadius="66%" margin={{ top: 4, right: 30, bottom: 4, left: 30 }}>
+            <RadarChart accessibilityLayer data={f.profile} outerRadius="64%" margin={{ top: 6, right: 40, bottom: 6, left: 40 }}>
               <PolarGrid stroke="var(--rule)" />
-              <PolarAngleAxis dataKey="axis" tick={{ fill: 'var(--muted-foreground)', fontSize: 11.5, fontFamily: 'var(--font-serif)' }} />
+              <PolarAngleAxis dataKey="axis" tickFormatter={(v: string) => AXIS_SHORT[v] || v} tick={{ fill: 'var(--muted-foreground)', fontSize: 11.5, fontFamily: 'var(--font-serif)' }} />
               <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
               <ChartTooltip cursor={false} content={<ChartTooltipContent formatter={v => <span>Uses it: <b className="num">{String(v)}%</b> of members</span>} />} />
               <Radar dataKey="value" stroke="var(--color-value)" fill="var(--color-value)" fillOpacity={0.18} strokeWidth={1.5} dot={{ r: 2, fill: 'var(--color-value)' }} isAnimationActive={false} />
