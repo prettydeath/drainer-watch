@@ -257,4 +257,8 @@ def run_backfill(conn, chain, st, sec, rpc, sd, labels, prices, deadline, max_bl
                 return True
             rpc.call("eth_getLogs", [{"fromBlock": hex(n), "toBlock": hex(n), "topics": [LOG_TOPICS]}], retries=3)
             return True
-    return backfill(conn, chain, st["head"], scan, _guard(probe), deadline - BACKFILL_RESERVE_SEC, speed, mb)
+    fb = getattr(rpc, "fallback_hits", 0)
+    out = backfill(conn, chain, st["head"], scan, _guard(probe), deadline - BACKFILL_RESERVE_SEC, speed, mb)
+    if getattr(rpc, "fallback_hits", 0) > fb:
+        log.info("%s: %d blocks' receipts came from a fallback RPC", chain, rpc.fallback_hits - fb)
+    return out

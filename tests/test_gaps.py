@@ -253,16 +253,30 @@ class NullRpc:
         self.rpc.block_receipts = lambda nums, chunk=5: [None] * len(nums)
 
 
-def test_receipts_of_retries_null_and_gives_up_after_null_tries(monkeypatch):
+def test_receipts_of_retries_null_then_fallbacks(monkeypatch):
     from drainerwatch import rpc as R
     monkeypatch.setattr(R, "NULL_PAUSE_SEC", 0)
-    assert NullRpc(R.NULL_TRIES - 1).rpc.receipts_of(5) == []
+    asked = []
+
+    def fake_http(method, url, **kw):
+        asked.append(url)
+        if "bad" in url:
+            raise HttpError("HTTP 403")
+        return {"result": None} if "null" in url else {"result": [{"transactionHash": "0x1"}]}
+    monkeypatch.setattr(R, "http_json", fake_http)
+    assert NullRpc(R.NULL_TRIES - 1).rpc.receipts_of(5) == [] and asked == []
+    monkeypatch.setitem(CHAINS["eth"], "receipts_fallback", ("https://bad", "https://null", "https://good"))
+    r = NullRpc(R.NULL_TRIES).rpc
+    assert r.receipts_of(5) == [{"transactionHash": "0x1"}] and r.fallback_hits == 1
+    assert asked == ["https://bad", "https://null", "https://good"]
+    monkeypatch.setitem(CHAINS["eth"], "receipts_fallback", ("https://null",))
     assert NullRpc(R.NULL_TRIES).rpc.receipts_of(5) is None
 
 
 def test_iter_receipts_null_is_an_error_never_an_empty_block(monkeypatch):
     from drainerwatch import rpc as R
     monkeypatch.setattr(R, "NULL_PAUSE_SEC", 0)
+    monkeypatch.setitem(CHAINS["eth"], "receipts_fallback", ())
     r = NullRpc(10 ** 6).rpc
     out = list(r.iter_receipts(1, 3, time.monotonic() + 30, size=3))
     assert out == [(1, 3, [], {})] and r.errors == 3            # skipped AND counted, so backfill keeps the interval

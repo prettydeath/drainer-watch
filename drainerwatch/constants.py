@@ -15,12 +15,14 @@ TEMPLATE = Path(__file__).resolve().parent / "template.html"
 
 CHAINS = {
     "eth": dict(id=1, rpc_env="ETH_RPC_URL", rpc="https://ethereum-rpc.publicnode.com",
-                explorer="https://etherscan.io", native="ETH", max_blocks=150, block_sec=12, source="receipts", chunk=20, wa="ethereum", cg="ethereum", share=0.25),
+                explorer="https://etherscan.io", native="ETH", max_blocks=150, block_sec=12, source="receipts", chunk=20, wa="ethereum", cg="ethereum", share=0.25,
+                receipts_fallback=("https://eth.drpc.org", "https://gateway.tenderly.co/public/mainnet", "https://rpc.mevblocker.io")),
     "bsc": dict(id=56, rpc_env="BSC_RPC_URL", rpc="https://bsc-rpc.publicnode.com",
                 explorer="https://bscscan.com", native="BNB", max_blocks=2400, block_sec=0.45, source="logs", chunk=100, wa="bsc", cg="binancecoin", share=0.5,
                 backfill_max_age_sec=12 * 3600),
     "base": dict(id=8453, rpc_env="BASE_RPC_URL", rpc="https://base-rpc.publicnode.com",
-                 explorer="https://basescan.org", native="ETH", max_blocks=4500, block_sec=0.2, source="receipts", chunk=60, receipts_chunk=20, wa="base", cg="ethereum", share=0.1),
+                 explorer="https://basescan.org", native="ETH", max_blocks=4500, block_sec=0.2, source="receipts", chunk=60, receipts_chunk=20, wa="base", cg="ethereum", share=0.1,
+                 receipts_fallback=("https://base.drpc.org", "https://mainnet.base.org", "https://gateway.tenderly.co/public/base")),
     # TRON (TronGrid HTTP API, not JSON-RPC): own ingestion in tron_scan.py; ~3 s blocks -> ~200-300 blocks per 10-15 min
     "tron": dict(id=None, kind="tron", rpc_env="TRON_API_URL", rpc="https://api.trongrid.io (keys) / tron-rpc.publicnode.com",
                  explorer="https://tronscan.org/#", tx_path="transaction", native="TRX", max_blocks=600, max_blocks_keyless=60, block_sec=3,
@@ -33,6 +35,8 @@ CHAINS = {
 # share: fraction of the run's scan budget; slices are cumulative in run order, so time a chain leaves unused goes to the
 # chains after it. Measured 2026-11-24 (warm cache): ETH 75 blocks ~70 s, Base 411 ~27 s, TRON 300 ~35 s, BSC (getLogs +
 # D2/D3 tx lookups) ~0.44 s per block, i.e. about real time: BSC runs last, takes what is left and records gaps.
+# receipts_fallback (optional): keyless public RPCs asked for a block's receipts only when the main one keeps answering
+# null (publicnode: a GitHub runner can stick to a backend without old receipts, seen 2026-11-30).
 # backfill_max_age_sec (optional): pending gap blocks older than that become lost unprobed (public BSC node keeps ~14 h).
 DEFAULT_CHAIN_ORDER = "eth,base,tron,bsc"
 EVM_CHAINS = [c for c, cfg in CHAINS.items() if cfg.get("kind", "evm") == "evm"]

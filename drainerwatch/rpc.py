@@ -11,7 +11,7 @@ LIMIT_MARKERS = ("limit", "too many", "range", "exceed", "timeout", "timed out",
                  "query returned more", "block range", "too large", "resource", "capacity")
 
 
-NULL_TRIES = 5          # null answers in a row before a block's receipts count as unavailable
+NULL_TRIES = 3          # null answers in a row before a block's receipts count as unavailable
 NULL_PAUSE_SEC = 0.3
 
 
@@ -27,6 +27,7 @@ class Rpc:
         self.calls = 0
         self.limit_hits = 0
         self.errors = 0
+        self.fallback_hits = 0
         self._ts: dict[int, int] = {}
         self.single_block = False
         self.last_size = None
@@ -194,13 +195,25 @@ class Rpc:
     def receipts_of(self, n, tries=NULL_TRIES):
         """eth_getBlockReceipts for one block. A load-balanced public node (publicnode) sometimes answers null for a
         block it does have (another backend behind the balancer), so null is retried; an empty block is [] not null.
-        Returns None only when every try came back null; RPC errors raise HttpError."""
+        Then each CHAINS[chain]['receipts_fallback'] URL is asked once. Returns None only when all came back null or
+        failed; an RPC error of the main node raises HttpError."""
         for i in range(tries):
             r = self.call("eth_getBlockReceipts", [hex(n)], retries=3)
             if r is not None:
                 return r
             if i + 1 < tries:
                 time.sleep(NULL_PAUSE_SEC)
+        for url in CHAINS[self.chain].get("receipts_fallback", ()):
+            try:
+                r = http_json("POST", url, json={"jsonrpc": "2.0", "id": 1, "method": "eth_getBlockReceipts",
+                                                 "params": [hex(n)]}, retries=2, timeout=30,
+                              validate=lambda o: isinstance(o, dict))
+            except HttpError as e:
+                log.info("%s: receipts fallback %s failed for block %s: %s", self.chain, url, n, e)
+                continue
+            if isinstance(r.get("result"), list):
+                self.fallback_hits += 1
+                return r["result"]
         return None
 
     def iter_receipts(self, a, b, deadline, size=10):
