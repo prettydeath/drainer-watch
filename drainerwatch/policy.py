@@ -186,6 +186,10 @@ def policy_tier(r, cc, shapes, crew, harm):
     lb = set(r["labels"])
     pulled = r["victims"] >= 1 and (r["drains"] > 0 or bool(lb & PULL_EVIDENCE))
     strong = lb & STRONG
+    seed_only = "seed" in lb and not lb & PULL_EVIDENCE    # listed address that only RECEIVED transfers (airdrop spam, dust)
+    if seed_only:
+        strong = strong - {"seed"}
+        lb = lb - {"seed"}
     if strong and (strong - STATIC_STRONG or pulled):
         return "T1", None
     if cc == "legit_code":

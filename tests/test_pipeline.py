@@ -75,12 +75,12 @@ def test_victim_sent_tx_and_spoof_token_are_ignored():
     assert [x["tier"] for x in r] == ["T3"] and ctx.conn.execute("SELECT COUNT(*) FROM drains").fetchone()[0] == 0
 
 
-def test_seed_with_activity_is_t1_and_without_activity_absent():
+def test_seed_receiving_only_is_a_lead_and_without_activity_absent():
     seeds = SeedSet([(a(0x777), None, "ss", "scamsniffer"), (a(0x778), None, "ss", "scamsniffer")])
     ctx = make_ctx(seeds=seeds)
     scan.process_chunk(ctx, 100, 100, [transfer_log(tx_hash(9), TOKEN, a(0xABC000), a(0x777), 5)])
     rows = rollup.rollup(ctx.conn, seeds, {})
-    assert [(r["address"], r["tier"], r["source"]) for r in rows] == [(a(0x777), "T1", "scamsniffer")]
+    assert [(r["address"], r["tier"], r["source"]) for r in rows] == [(a(0x777), "T3", "scamsniffer")]   # received a transfer only: no pull, no T1
 
 
 def test_vasp_direct_and_deposit_sweep_links():

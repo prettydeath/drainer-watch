@@ -167,3 +167,12 @@ def test_legit_code_caps_split_contract():
     c.commit()
     (r,) = rollup.rollup(c, SeedSet(), {})
     assert r["code_class"] == "legit_code" and r["tier"] == "T3"
+
+
+def test_seed_needs_a_pull():
+    # a listed (seed) address that only received transfers (airdrop spam, dust) is a lead, not Confirmed
+    r = dict(labels=["seed"], victims=3, drains=3)
+    assert policy.policy_tier(r, "eoa", None, False, False)[0] == "T3"
+    # the same address caught pulling a third party's tokens keeps T1
+    r = dict(labels=["seed", "eoa_spender_pull"], victims=1, drains=1)
+    assert policy.policy_tier(r, "eoa", None, False, False)[0] == "T1"
