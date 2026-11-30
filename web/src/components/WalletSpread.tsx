@@ -120,7 +120,7 @@ export default function WalletSpread({ chain, address, model, onClose, onOpen }:
               </div>
               {w.known ? (
                 <p>
-                  {w.drainers.length ? <>Receives money for {plural(w.drainers.length, 'tracked drainer')}{strong.length ? <> ({strong.length} confirmed or strong)</> : null}. </> : null}
+                  {w.drainers.length ? <>Receives money for {plural(w.drainers.length, 'tracked drainer')}{strong.length ? <> ({strong.length} confirmed or likely)</> : null}. </> : null}
                   {w.nIn ? <>It received <b>{fmtUSD(w.totalIn)}</b> in {plural(w.nIn, 'drain')}{Number.isFinite(w.firstIn) ? <> between {fmtDay(w.firstIn)} and {fmtDay(w.lastIn)}</> : null}{w.full ? '' : ' (latest published drains only)'}. </> : <>No drain money sent straight to it is on record{w.full ? '' : ' in the latest published drains'}. </>}
                   {w.clusters.filter(c => c.shared).map(c => <span key={c.cluster}>Shared payout wallet of operator cluster <span className="mono small">{c.cluster}</span> ({plural(c.members, 'drainer')}). </span>)}
                   <span className="muted">Payout roles are inferred from share size; a wallet can also hold money from other, possibly legitimate, sources.</span>

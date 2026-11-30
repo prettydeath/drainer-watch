@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>Drainer Watch</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='#1A2330'/%3E%3Cpath d='M3.5 19.5h6l2.5-4 3 9' fill='none' stroke='#E9EDF1' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M15 24.5l4-18.5 3.2 13.5' fill='none' stroke='#F06A8B' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M22.2 19.5h6.3' fill='none' stroke='#E9EDF1' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
-<meta name="description" content="Near-real-time monitor of suspected crypto drainer contracts on Ethereum, BNB Chain, Base and TRON, with evidence, tiers and the exchanges where the money surfaced.">
+<meta name="description" content="Near-real-time monitor of suspected crypto drainer contracts on Ethereum, BNB Chain, Base and TRON, with evidence, ratings and the exchanges where the money surfaced.">
 <script>
 (function(){ try{ var t = localStorage.getItem('dw-theme'); if(t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); }catch(e){} })();
 </script>
@@ -414,7 +414,7 @@ footer p{margin:4px 0}
       <li>Only ERC-20 transfers are analysed; NFT transfers are ignored.</li>
       <li>USD is known for stablecoins, wrapped and native coins only. Other tokens show the amount without a price, and appear as short pale ticks in the seismograph.</li>
       <li>Operator and affiliate roles are inferred from share sizes; deposit-address links are a 72-hour forward heuristic with medium confidence.</li>
-      <li>TRON is read from a full node (TronGrid or publicnode) block by block (every transaction with its type, signer, call data and fee limit, plus the TRC-20 logs). Its rules: pulls through drainer-kit or owner-gated puller contracts, splits across transactions, kit approval amounts and fee limits, gas pre-funding before an approval, payable bait calls, account permission takeovers, fixed fees after pulls, and zero-value poisoning (shown at T3 only).</li>
+      <li>TRON is read from a full node (TronGrid or publicnode) block by block (every transaction with its type, signer, call data and fee limit, plus the TRC-20 logs). Its rules: pulls through drainer-kit or owner-gated puller contracts, splits across transactions, kit approval amounts and fee limits, gas pre-funding before an approval, payable bait calls, account permission takeovers, fixed fees after pulls, and zero-value poisoning (shown at Suspicious only).</li>
       <li>Scanning is head-first: when a run falls more than one run's worth of blocks behind, the skipped range is recorded and shown next to the chain as "not scanned" instead of being silently dropped.</li>
       <li>Deployers are never guessed: when the creation is not visible and Etherscan has no answer the deployer is shown as unknown.</li>
       <li>The scanner can fall behind the chain head; the block number and lag are shown at the top for each chain.</li>
@@ -495,7 +495,7 @@ const LABELS = {
   eoa_spender_pull:['Wallet-to-wallet pull','A plain wallet pulled another wallet\'s tokens straight to a third wallet.'],
   eoa_spender_multi:['Wallet pull, 3+ victims','The same pulling wallet hit three or more victims within 24 hours.'],
   pays_known_operator:['Pays a known operator','Sent tokens to a known drainer payout wallet in two or more transactions.'],
-  pays_inferred_operator:['Pays an inferred operator','Sent tokens to payout wallets we only inferred; capped at suspect.'],
+  pays_inferred_operator:['Pays an inferred operator','Sent tokens to payout wallets we only inferred; capped at Suspicious.'],
   redflag_selectors:['Red-flag functions','The code exposes kit function names such as Claim() or SecurityUpdate().'],
   family_match:['Code family match','The code skeleton or function set matches a known drainer contract.'],
   bytecode:['Code analysis','Opcode skeleton, function selectors and family comparison of the contract code.'],
@@ -535,12 +535,12 @@ const LABELS = {
   prefund_multi:['Prefunding hub, 3+ workers','Prefunded three or more such workers.'],
   eip7702_operator:['7702 operator','The hub or collector is an EIP-7702-delegated wallet; raises the score only.'],
   cross_chain:['Same code on another chain','The same address with the same code is flagged on another chain.'],
-  cross_chain_t1:['Twin of a confirmed drainer','The same address and code is confirmed (T1) on another chain.'],
+  cross_chain_t1:['Twin of a confirmed drainer','The same address and code is confirmed (Confirmed) on another chain.'],
   cluster_inherited:['Tier from its cluster','Tier raised because it shares payout wallets with a better-evidenced cluster member.'],
   wa_scam:['Labelled scam','The wallet-attribution dataset labels this address scam or hack.'],
-  unpriced_capped:['Unpriced single split, capped at T3','One victim, an unpriced token and no other evidence: token fee/tax routers split the same way.'],
+  unpriced_capped:['Unpriced single split, capped at Suspicious','One victim, an unpriced token and no other evidence: token fee/tax routers split the same way.'],
   kit_pull:['Kit pull','Tokens of a third party were pulled through a contract whose dispatcher matches a drainer kit or an owner-gated parametric puller.'],
-  approval_kit_shape:['TRON kit approval amount','An approval of exactly 10^46 units, the amount hard-coded by a TRON approval kit (with its 35 TRX fee limit it is a T1 fingerprint).'],
+  approval_kit_shape:['TRON kit approval amount','An approval of exactly 10^46 units, the amount hard-coded by a TRON approval kit (with its 35 TRX fee limit it is a Confirmed fingerprint).'],
   approve_all_call:['ApproveAll call','The victim called the unidentified token method daea85c5(address) for this spender, an approval trick used by a TRON kit.'],
   aml_approve_transfer:['Fake AML check approval','Approve of the exact balance with a 300 TRX fee limit followed by a transfer of 0 or of the whole balance to the same spender.'],
   increase_max:['increaseApproval to a fresh spender','Unlimited increaseApproval to a spender less than 30 days old or to a puller contract.'],
@@ -548,18 +548,18 @@ const LABELS = {
   prefund_approve_multi:['Gas pre-funding, repeated','Three or more wallets got the same TRX amount and then approved a spender of this wallet.'],
   claimer_split:['Claimer amount','A payable bait call that took min(balance - 50 TRX, 80% of balance), the native-coin rule of a TRON kit.'],
   perm_hijack:['Permission takeover','An account at least 30 days old changed its permissions so its own key is no longer enough and this key alone (or this key together with the key of the account) can sign; several foreign keys that must co-sign (organisation multisig) are not counted.'],
-  perm_hijack_multi:['Permission takeover, many accounts','The same controller key took over three or more accounts (T2; T1 needs a drain signed by the key).'],
-  tron_split_capped:['TRON split without kit code, capped at T3','A split pull on TRON with fewer than three victims and no drainer-kit or puller code: payment splitters and forwarders look the same.'],
+  perm_hijack_multi:['Permission takeover, many accounts','The same controller key took over three or more accounts (Likely; Confirmed needs a drain signed by the key).'],
+  tron_split_capped:['TRON split without kit code, capped at Suspicious','A split pull on TRON with fewer than three victims and no drainer-kit or puller code: payment splitters and forwarders look the same.'],
   perm_hijack_drain:['Drain by a takeover key','Funds left a taken-over account in a transaction signed by this controller key.'],
   fixed_fee:['Fixed fee per pull','Received the same whole TRX amount right after pulls of tokens of other people, two or more times.'],
   fixed_fee_multi:['Fixed fee, three or more victims','The same fixed TRX fee followed pulls from three or more victims.'],
-  poison_zero:['Zero-value poisoning','Moved 0 USDT / USDC / DAI out of wallets of other people to look-alike addresses (address poisoning). Never above T3.'],
-  unverified_split_capped:['One-victim split, capped at T3','A split pull of a single victim on a chain where source verification is not available to us, with no kit fingerprint or kit share: payment splitters look the same.'],
+  poison_zero:['Zero-value poisoning','Moved 0 USDT / USDC / DAI out of wallets of other people to look-alike addresses (address poisoning). Never above Suspicious.'],
+  unverified_split_capped:['One-victim split, capped at Suspicious','A split pull of a single victim on a chain where source verification is not available to us, with no kit fingerprint or kit share: payment splitters look the same.'],
   vanity_drainer:['Vanity drainer address','The address starts and ends with four zeros, like fake-token and receiver contracts of several drainer kits, and many wallets approved it or it took bait payments or pulled tokens.'],
   deploy_drain:['Deploy and drain in one transaction','A contract was created in the same transaction that used a victim\'s permit or moved the victim\'s tokens; nothing came back to the victim and the tokens ended at a plain wallet.'],
   deploy_drain_weak:['Created and used a permit in one transaction','A contract created in the same transaction moved a wallet\'s tokens, but the wallet got something back or the tokens stayed in contracts (smart-account onboarding looks the same). Lead only.'],
-  ghost_forward:['Pre-computed address forwarded','Tokens left an address that has no code and never sent a transaction: code existed there only inside this transaction. Payment processors\' deposit forwarders look the same. Never above T3.'],
-  ghost_forward_multi:['Pre-computed addresses, repeated','Two or more such addresses were emptied through this contract (still T3: deposit forwarders do the same).'],
+  ghost_forward:['Pre-computed address forwarded','Tokens left an address that has no code and never sent a transaction: code existed there only inside this transaction. Payment processors\' deposit forwarders look the same. Never above Suspicious.'],
+  ghost_forward_multi:['Pre-computed addresses, repeated','Two or more such addresses were emptied through this contract (still Suspicious: deposit forwarders do the same).'],
   bait_forward:['Bait payment forwarded','A victim paid a bait function (or any function of a vanity contract) and at least 95% of the payment left the contract in the same transaction.'],
   bait_forward_multi:['Bait payment forwarded, 2+ victims','Two or more victims paid and the money was forwarded each time.'],
   kept_share:['Fee kept by the contract','The contract forwarded 70-90% of a bait payment and kept the rest, the profit-sharing split of drainer kits.'],
@@ -577,9 +577,9 @@ const LABELS = {
   eip7702_chain0:['Replayable 7702 delegation','An authorization to this delegate used chainId 0, valid on every chain.'],
   share_grid:['Kit split share','The split matches a documented drainer-kit share (70, 80, 85 or 90%). Raises the score only.'],
   operator_wallet:['Operator wallet','Received payouts from two or more flagged drainers.'],
-  operator_wallet_multi:['Operator wallet of 3+ drainers','Received payouts from three or more drainers that are flagged T1/T2 on their own evidence.'],
+  operator_wallet_multi:['Operator wallet of 3+ drainers','Received payouts from three or more drainers that are flagged Confirmed / Likely on their own evidence.'],
   serial_deployer:['Serial deployer','Deployed two or more flagged contracts.'],
-  serial_deployer_multi:['Serial deployer, 3+ strong','Deployed three or more contracts flagged T1/T2 on their own evidence.'],
+  serial_deployer_multi:['Serial deployer, 3+ confirmed or likely','Deployed three or more contracts flagged Confirmed / Likely on their own evidence.'],
   fake_call:['Fake-function payment','A victim paid a no-argument "SecurityUpdate" / "Claim"-style call that lands in a plain wallet: the method name is a disguise.'],
   fake_call_multi:['Fake-function payments, 3+ victims','Three or more victims paid such disguised calls to this wallet.'],
   fake_call_contract:['Silent payable forwarder','A no-argument payable call to this contract emitted no events and 95%+ of the value left to third addresses.'],
@@ -593,9 +593,9 @@ const LABELS = {
   nft_bulk_multi:['Bulk NFT receiver, 3+ victims','Received bulk NFT transfers from three or more wallets.'],
   seaport_fee_drain:['NFT sale with ~100% fees','Bought NFTs in a Seaport order where the seller kept 1% or less of a near-zero price.'],
   seaport_fee_multi:['~100% fee sales, 2+ victims','Bought NFTs that way from two or more sellers.'],
-  poison_tiny:['Tiny-amount poisoning','Sent small real stablecoin amounts from look-alike addresses of the victims\' partners. Never above T3.'],
-  poison_counterfeit:['Counterfeit-token poisoning','Fake look-alike tokens shown as sent from the victim to a look-alike address. Never above T3.'],
-  poison_batch:['Batched poisoning','One transaction with many poisoning transfers (repeated amounts, stablecoins or fakes). Never above T3.'],
+  poison_tiny:['Tiny-amount poisoning','Sent small real stablecoin amounts from look-alike addresses of the victims\' partners. Never above Suspicious.'],
+  poison_counterfeit:['Counterfeit-token poisoning','Fake look-alike tokens shown as sent from the victim to a look-alike address. Never above Suspicious.'],
+  poison_batch:['Batched poisoning','One transaction with many poisoning transfers (repeated amounts, stablecoins or fakes). Never above Suspicious.'],
   lookalike_contract:['Look-alike contract','A new contract whose address starts and ends like a busy, well-known contract.'],
   counterfactual_forward:['Counterfactual forwarder','Tokens sent to an address before it had code were forwarded on by a contract created there in the same transaction.'],
   counterfactual_multi:['Counterfactual forwarder, 2+ addresses','Did that for two or more pre-computed addresses.'],
@@ -611,8 +611,8 @@ const LABELS = {
   zero_nonce_multi:['Never-used spender, 3+ victims','Three or more wallets approved it while it had never sent a transaction.'],
   zero_nonce_pull:['Never-used spender pulled','That never-used spender then pulled tokens.'],
   tron_sweeper_kit:['TRON sweeper markers','TRON contract with sweeper-kit functions (trc20Withdraw, registerProxy or sweep).'],
-  service_sweep_capped:['Service sweep, capped at T3','Most of the money came from wallets that look like a service\'s own: the same wallet pulled again and again, wallets funded by the spender (or funding it), deposit addresses, round payment amounts.'],
-  custody_contract_capped:['Custody wallet, capped at T3','A verified BitGo WalletSimple / Forwarder contract: custodial wallet infrastructure, not a drainer.'],
+  service_sweep_capped:['Service sweep, capped at Suspicious','Most of the money came from wallets that look like a service\'s own: the same wallet pulled again and again, wallets funded by the spender (or funding it), deposit addresses, round payment amounts.'],
+  custody_contract_capped:['Custody wallet, capped at Suspicious','A verified BitGo WalletSimple / Forwarder contract: custodial wallet infrastructure, not a drainer.'],
   fp_repeat_victim:['Same wallet pulled repeatedly','The same source wallet was pulled three or more times on different days: a sweep, not a one-off drain.'],
   fp_same_owner:['Same owner on both sides','The source wallet funded the spender or recipient, or was funded by them.'],
   fp_deposit_address:['Source is a deposit address','The source wallet receives deposits and forwards them to very few addresses, like an exchange or processor deposit address.'],
@@ -623,13 +623,13 @@ const LABELS = {
   fp_arkham_entity:['Arkham: service entity','Arkham Intel attributes the spender, the source wallets or the receiving hot wallet to a service (exchange, OTC desk, custodian).'],
   arkham_malicious:['Arkham: flagged as malicious','Arkham Intel attributes the spender or its recipient to a scam, hacker or drainer entity; never capped as a service.'],
   fp_round_amounts:['Round payment amounts','Two or more pulls of 100k USD or more in round amounts (with optional reference tags such as .0001).'],
-  cex_sweep_capped:['Exchange deposit sweep, capped at T3','All drains went to an exchange wallet from wallets funded only by exchange withdrawals: custodial deposit sweeping.'],
+  cex_sweep_capped:['Exchange deposit sweep, capped at Suspicious','All drains went to an exchange wallet from wallets funded only by exchange withdrawals: custodial deposit sweeping.'],
   c2_config_intel:['Intel list','Listed in the operator\'s intel file. Attribution only, no tier.'],
   tron_eoa_pull:['TRON wallet pulling tokens of others','A plain TRON account called transferFrom to move tokens out of other accounts.'],
   tron_eoa_pull_multi:['TRON wallet pull, 3+ victims','Did that to three or more accounts within 24 hours (exact payment amounts not counted).'],
   tron_max_approval:['Unlimited TRON allowance','A victim had given this account an unlimited (or 10^46) allowance before the pull.'],
   tron_contract_pull:['TRON contract pulling tokens of others','A TRON contract moved tokens of three or more accounts that did not sign, within 24 hours.'],
-  verified_capped:['Verified source, capped at T3','Etherscan shows verified source code and the only evidence is a split, multi-victim, forwarding or deploy-and-drain pattern; drainers are almost never verified.']
+  verified_capped:['Verified source, capped at Suspicious','Etherscan shows verified source code and the only evidence is a split, multi-victim, forwarding or deploy-and-drain pattern; drainers are almost never verified.']
 };
 const FAMILIES = {
   ms_drainer:['MS Drainer','Bait function taking the customer wallet, plus the kit\'s companion functions.'],
@@ -872,7 +872,7 @@ function renderSeis(){
   box.scrollLeft = box.scrollWidth;
   // legend
   const lg = $('legend'); clear(lg);
-  [['T1','Confirmed'],['T2','Strong'],['T3','Suspect'],['none','Not a tracked contract']].forEach(([k, n]) => lg.appendChild(el('span', null, el('i', {class:'sw ' + k}), n)));
+  [['T1','Confirmed'],['T2','Likely'],['T3','Suspicious'],['none','Not a tracked contract']].forEach(([k, n]) => lg.appendChild(el('span', null, el('i', {class:'sw ' + k}), n)));
   lg.appendChild(el('span', {class:'note', text:'Height is USD on a log scale; short pale ticks have no price.'}));
   // one-time draw-in
   const s = $('seis');
@@ -920,20 +920,20 @@ function renderSentence(){
   }
   const act = active.T1 + active.T2 + active.T3;
   if(act && !(active.T1 + active.T2)){
-    add(s, [n(fmtN(active.T3)), active.T3 === 1 ? ' suspect drainer is' : ' suspect drainers are', ' active; none is confirmed or strong.']);
+    add(s, [n(fmtN(active.T3)), active.T3 === 1 ? ' suspicious address is' : ' suspicious addresses are', ' active; none is confirmed or likely.']);
   } else if(act){
-    add(s, [n(fmtN(active.T1)), ' confirmed and ', n(fmtN(active.T2)), ' strong ', (active.T1 + active.T2 === 1 ? 'drainer is' : 'drainers are'), ' active.']);
+    add(s, [n(fmtN(active.T1)), ' confirmed and ', n(fmtN(active.T2)), ' likely ', (active.T1 + active.T2 === 1 ? 'drainer is' : 'drainers are'), ' active.']);
   } else if(D.contracts.length){
     add(s, 'None of the flagged drainers was active.');
   }
   const tt = obj(T.tiers), tot = num(tt.T1) + num(tt.T2) + num(tt.T3);
   const sub = $('subsentence');
   sub.textContent = tot
-    ? 'We track ' + plural(tot, 'address', 'addresses') + ': ' + fmtN(num(tt.T1)) + ' confirmed, ' + fmtN(num(tt.T2)) + ' strong and ' + fmtN(num(tt.T3)) + ' suspect. ' + usd(T.usd_7d) + ' was drained over the last 7 days in ' + plural(T.drains_24h, 'drain') + ' today.'
+    ? 'We track ' + plural(tot, 'address', 'addresses') + ': ' + fmtN(num(tt.T1)) + ' confirmed, ' + fmtN(num(tt.T2)) + ' likely and ' + fmtN(num(tt.T3)) + ' suspicious. ' + usd(T.usd_7d) + ' was drained over the last 7 days in ' + plural(T.drains_24h, 'drain') + ' today.'
     : 'Nothing is flagged yet.';
   if(tot){
-    sub.textContent = 'We track ' + plural(tot, 'address', 'addresses') + ': ' + fmtN(num(tt.T1)) + ' confirmed, ' + fmtN(num(tt.T2)) + ' strong and ' + fmtN(num(tt.T3)) + ' suspect. ' +
-      (T.usd_7d > 0 ? usd(T.usd_7d) + ' was drained by confirmed and strong drainers over the last 7 days; ' : '') + plural(T.drains_24h, 'drain') + ' by them in the last 24 hours' +
+    sub.textContent = 'We track ' + plural(tot, 'address', 'addresses') + ': ' + fmtN(num(tt.T1)) + ' confirmed, ' + fmtN(num(tt.T2)) + ' likely and ' + fmtN(num(tt.T3)) + ' suspicious. ' +
+      (T.usd_7d > 0 ? usd(T.usd_7d) + ' was drained by confirmed and likely drainers over the last 7 days; ' : '') + plural(T.drains_24h, 'drain') + ' by them in the last 24 hours' +
       (num(T.drains_24h_all) > num(T.drains_24h) ? ', ' + fmtN(num(T.drains_24h_all)) + ' including unconfirmed leads.' : '.');
   }
 }

@@ -15,9 +15,9 @@ Color (light) — cool forensic-lab paper, one strong color family reserved for 
 | ink | #18222E | text, rules |
 | graphite | #5A6672 | secondary text |
 | uv | #2457B8 | interactive: links, focus ring, selected filter |
-| t1 crimson | #B0123F | T1 confirmed |
-| t2 ochre | #A86A12 | T2 strong |
-| t3 slate-violet | #66609E | T3 suspect |
+| t1 crimson | #B0123F | Confirmed |
+| t2 ochre | #A86A12 | Likely |
+| t3 slate-violet | #66609E | Suspicious |
 
 Dark: base #131C27 (deep navy, not black), sheet #1A2532, ink #E3E8EE, graphite #93A0AD, uv #7FA6EE,
 t1 #F0567E, t2 #E0A445, t3 #A39DDB. Tier colors are the ONLY saturated colors on the page; chain identity uses
@@ -46,8 +46,8 @@ Type (system stacks, no downloads — the file must stay self-contained):
 │ Contracts ledger                                       │ Where the money surfaced (VASP exposure)       │
 │ filter sentence: Show [tiers ▾] on [chains ▾] with      │  Binance  ████████  $12,400  3 deposit addrs   │
 │ [label ▾] in [cluster ▾]  [search address…]            │  FixedFloat ██       $1,200                     │
-│ ▌T1 eth 0xa399…7086  split 71/18/11  deployer…  3  $… │ Operator clusters                               │
-│ ▌T2 bsc …                                              │  op_3f2a… 4 contracts · shared 2 wallets         │
+│ ▌Confirmed eth 0xa399…7086  split 71/18/11  deployer…  3  $… │ Operator clusters                               │
+│ ▌Likely bsc …                                              │  op_3f2a… 4 contracts · shared 2 wallets         │
 │ (left edge bar in tier color = the row's tier)          │                                                 │
 ├───────────────────────────────────────────────────────┴───────────────────────────────────────────────┤
 │ Live drains feed (latest first)          │ Daily: USD drained + new contracts (inline SVG)           │
@@ -63,7 +63,7 @@ rule, not boxed into identical cards. Radius: 2 px on inputs/buttons, 0 on table
 
 ## Principles
 1. The seismograph is the one memorable thing. Everything else is quiet ink on fog.
-2. Color means confidence. If something is crimson, it is T1 — nothing decorative uses tier colors.
+2. Color means confidence. If something is crimson, it is Confirmed — nothing decorative uses tier colors.
 3. Every claim links to its proof (tx/explorer). Full identifiers on hover/copy; middle-ellipsis in tables.
 4. Plain sentences over labels: the hero and the filter bar read as sentences.
 5. One motion moment: seismograph ticks draw in once on load (respect prefers-reduced-motion). Drawer slides

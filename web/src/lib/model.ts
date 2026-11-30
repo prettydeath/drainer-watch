@@ -217,7 +217,7 @@ export function buildModel(raw: DataJson): Model {
     add(d.tx, 'drain transaction', d.key)
   })
 
-  // headline: only confirmed and strong subjects (T3 leads such as custodial sweeps stay out, as in render.py)
+  // headline: only confirmed and likely subjects (suspicious leads such as custodial sweeps stay out, as in render.py)
   const strong = cases.filter(c => c.tier !== 'T3')
   const seen = new Set<string>()
   let surfaced = 0

@@ -128,11 +128,11 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
             <span>Drainer Watch, case files as of {fmtStamp(model.data.generated_at)}{stale ? <span className="stale"> ({ago(model.data.generated_at)}; the scanner may be behind)</span> : null}</span>
           </p>
           {h.drainers ? (
-            <h1><span className="n">{fmtUSD(h.usd)}</span> was taken from {fmtInt(h.victims)} wallets by {plural(h.drainers, 'confirmed or strong drainer', 'confirmed and strong drainers')}; {h.surfaced ? <><span className="n">{fmtUSD(h.surfaced)}</span> of it reached exchanges.</> : 'none of it has been seen reaching an exchange yet.'}</h1>
+            <h1><span className="n">{fmtUSD(h.usd)}</span> was taken from {fmtInt(h.victims)} wallets by {plural(h.drainers, 'confirmed or likely drainer', 'confirmed or likely drainers')}; {h.surfaced ? <><span className="n">{fmtUSD(h.surfaced)}</span> of it reached exchanges.</> : 'none of it has been seen reaching an exchange yet.'}</h1>
           ) : (
-            <h1>No confirmed or strong drainer on record yet; {plural(h.suspects, 'suspect')} {h.suspects === 1 ? 'is' : 'are'} being watched.</h1>
+            <h1>No confirmed or likely drainer on record yet; {plural(h.suspects, 'suspicious address', 'suspicious addresses')} {h.suspects === 1 ? 'is' : 'are'} being watched.</h1>
           )}
-          <p className="kicker">Last 24 hours: {fmtUSD(t.usd_24h)} from {plural(t.victims_24h, 'wallet')} in {plural(t.drains_24h, 'drain')}; 7 days: {fmtUSD(t.usd_7d)}. Totals count confirmed and strong drainers only{t.drains_24h_all ? `; ${fmtInt(t.drains_24h_all)} drains by every tracked subject in 24 hours` : ''}.</p>
+          <p className="kicker">Last 24 hours: {fmtUSD(t.usd_24h)} from {plural(t.victims_24h, 'wallet')} in {plural(t.drains_24h, 'drain')}; 7 days: {fmtUSD(t.usd_7d)}. Totals count confirmed and likely drainers only{t.drains_24h_all ? `; ${fmtInt(t.drains_24h_all)} drains by every tracked subject in 24 hours` : ''}.</p>
         </div>
         <div className="tools"><button className="btn hide-sm" onClick={() => window.print()}>Print</button><ThemeToggle theme={theme} onToggle={toggle} /></div>
         <nav className="tabs" role="tablist" aria-label="Views">
@@ -159,7 +159,7 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
             <label className="toggle"><input type="checkbox" checked={withSuspects} onChange={e => setWithSuspects(e.target.checked)} /> Include suspicious</label>
           </div>
           {flowTotal > 0 ? <Boundary what="money flow"><Flow cases={flowCases} onOpen={openCase} /></Boundary> : (
-            <p className="empty">{withSuspects ? 'No priced drain is attributed to any tracked subject yet.' : 'No priced drain by a confirmed or strong drainer yet.'}{!withSuspects && model.cases.some(c => c.tier === 'T3' && c.usd > 0) ? <> <button className="linkbtn" onClick={() => setWithSuspects(true)}>Show the suspects' flow</button>.</> : null}</p>
+            <p className="empty">{withSuspects ? 'No priced drain is attributed to any tracked subject yet.' : 'No priced drain by a confirmed or likely drainer yet.'}{!withSuspects && model.cases.some(c => c.tier === 'T3' && c.usd > 0) ? <> <button className="linkbtn" onClick={() => setWithSuspects(true)}>Show the flow of suspicious addresses</button>.</> : null}</p>
           )}
           <div className="note-row">
             <span>Select a drainer to open its file. Amounts into exchanges are capped at what each wallet received from drains; where no share was observed, value is split by payout transactions.</span>

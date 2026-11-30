@@ -48,7 +48,7 @@ describe('app', () => {
 
   it('renders empty data gracefully', () => {
     render(<App data={empty} />)
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/No confirmed or strong drainer/)
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/No confirmed or likely drainer/)
     expect(screen.getByText(/No exchange deposit seen yet/)).toBeTruthy()
   })
 

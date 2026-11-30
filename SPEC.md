@@ -103,13 +103,13 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
   AuthorizationUsed; ERC-721 (4-topic) Transfers are parsed for W7.
 - W1 `deploy_drain` (top-level creation moving third-party tokens; in-tx permit used by a spender without code at
   block - 1 / Etherscan creation tx = this tx; strong only when the victim gets nothing back and tokens end at an EOA,
-  else `deploy_drain_weak`), W1c `ghost_forward` (T3), W2 `vanity_drainer` (`vanity_approval` evidence, approvals stored),
+  else `deploy_drain_weak`), W1c `ghost_forward` (Suspicious), W2 `vanity_drainer` (`vanity_approval` evidence, approvals stored),
   W3 `bait_forward` (Etherscan txlistinternal by tx hash, <= 30 per run, else balance delta; >= 95 % or a W11 grid share
   forwarded), W4 `token_spender_pull`, W5 `owner_takeover` (pending owner changes kept 1 h), W6 `safe_approval` /
   `safe_pull`, W7 `seaport_zero` / `nft_operator_pull`, W8a `eip7702_batch` (block pass), W8b `batch7702_approve`, W10
   `poison_zero`, W11 `share_grid` / `kept_share` (score), W12 `operator_wallet`, W13 `serial_deployer` (new subject rows).
-- Tiers (`detectors.W_T2` / `W_T3`): one W rule never gives T1; two different W rules, or W2 + independent behaviour with
-  2+ victims, give T1. Verified-source cap extends to deploy_drain, ghost_forward, bait_forward, token_spender_pull.
+- Tiers (`detectors.W_T2` / `W_T3`): one W rule never gives Confirmed; two different W rules, or W2 + independent behaviour with
+  2+ victims, give Confirmed. Verified-source cap extends to deploy_drain, ghost_forward, bait_forward, token_spender_pull.
 
 ## GitHub / paper research rules G1-G13 (grules.py pure functions, gscan.py wiring: g_chunk per chunk, g_block in the ETH block pass)
 - G1 `fake_call` (no-arg kit bait selector + value to an EOA; filters: other tx within 2 blocks, round amounts, recipient
@@ -120,11 +120,11 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
   `counterfactual_forward` (+ `codehash_cluster`); G9 `c2_config_intel` (data/intel.csv); G10 TRON `tron_sweeper` kit
   markers; G11 `forwarder_7702` / `batch7702_decoy`; G12 `increase_allowance_eoa` / `full_balance_pull`; G13
   `zero_nonce_spender`. Receipts txmeta carries `nlogs` (all logs of the receipt).
-- Tiers (`detectors.G_T2` / `G_T3`, rule ids in `G_RULE`): never T1 from one G rule; T1 = two different G rules at T2, a G
-  T2 + a W T2, or `phish_deploy` + `phish_multicall` with 2+ victims. Guards: allowlist additions, legitimate 7702
+- Tiers (`detectors.G_T2` / `G_T3`, rule ids in `G_RULE`): never Confirmed from one G rule; Confirmed = two different G rules at Likely, a G
+  Likely + a W Likely, or `phish_deploy` + `phish_multicall` with 2+ victims. Guards: allowlist additions, legitimate 7702
   delegates, optional FP lists (`DRAINERWATCH_FP_DIR`), CEX deposit-sweep cap (`enrich.victim_funding`, table
   `victim_funding`, label `cex_sweep_capped`).
-- Service-sweep guard (`fpguard.py`): a T1/T2 subject with >= 50 000 USD and no kit evidence is capped at T3
+- Service-sweep guard (`fpguard.py`): a Confirmed / Likely subject with >= 50 000 USD and no kit evidence is capped at Suspicious
   (`service_sweep_capped`) when >= 60 % of its drain USD comes from service-shaped legs: `fp_repeat_victim` (same victim
   pulled 3+ times on 2+ UTC days; not counted for subjects with a split), `fp_same_owner` (victim funded the spender /
   recipient or the reverse, from the first incoming native transfers in `addr_history`), `fp_deposit_address` (victim
@@ -141,7 +141,7 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
   or pool name, or a `dex` label) >= 5 times on >= 2 UTC days - also for subjects with a split. The two largest
   recipients of each looked-up subject are fetched (TRON contract name via `/wallet/getcontract`, EVM via getsourcecode).
 - Arkham Intel layer (optional, `ARKHAM_API_KEY`): `POST https://api.arkm.com/intelligence/address/batch?chain=` (header
-  `API-Key`) for the 40 largest uncapped T1/T2 subjects >= 250 000 USD without kit evidence: the subject, its 2 main
+  `API-Key`) for the 40 largest uncapped Confirmed / Likely subjects >= 250 000 USD without kit evidence: the subject, its 2 main
   recipients and 5 largest victims, cached in `arkham_cache` for 30 days (unattributed addresses too). Only the confirmed
   `arkhamEntity` / `arkhamLabel` / `depositServiceID` are used, never `predictedEntity`. A subject attributed to a service
   entity (`service: true` or type cex / otc / custodian / market maker / payments / fund / bridge / dex) is capped
@@ -168,7 +168,7 @@ Render reads caches only; `cli run` fills them.
   `address,network,entity,label,category,...`. Keep categories exchange, instant-exchange/service, bridge,
   mixer, sanctioned, gambling, payment (treat `exchange` as VASP; others shown with their category).
   Load into table `labels(chain,address,entity,label,category)`, refresh ≤ once/24 h.
-- Deployer (enrich.py, for every T1/T2 contract, cached, ≤50 lookups/run):
+- Deployer (enrich.py, for every Confirmed / Likely contract, cached, ≤50 lookups/run):
   1) top-level creations: deployer = tx.from (already known);
   2) else Etherscan V2 `module=contract&action=getcontractcreation` (contractCreator, txHash);
   3) else unknown (do NOT guess). For CREATE2 children also record `factory` (the creator contract) and
@@ -181,7 +181,7 @@ Render reads caches only; `cli run` fills them.
      exchange-labelled hot wallet -> X = probable deposit address of that entity (kind=deposit_sweep,
      confidence medium, both txs as evidence);
   c) funding: deployer funder labelled -> link(kind=funding).
-  Optional on-demand 1–2 hop forward walk for T1 payout wallets via Etherscan `tokentx` (≤20 calls/run).
+  Optional on-demand 1–2 hop forward walk for Confirmed payout wallets via Etherscan `tokentx` (≤20 calls/run).
 - Table `vasp_links(chain,subject,subject_role[drainer|payout|deployer],counterparty,kind,entity,category,
   tx,ts,amount,usd,confidence, UNIQUE(chain,subject,counterparty,kind,tx))`.
 - Per-entity aggregate in data.json for law-enforcement use (where to send VASP requests).
@@ -189,42 +189,42 @@ Render reads caches only; `cli run` fills them.
 ## TRON rules (tron_detectors.py, tron_scan.py)
 - T-1 `kit_pull`: a third party's tokens pulled through a contract whose dispatcher is a drainer kit (`verify_account`,
   `owner_collector`, `ms_drainer`, `buytron_*`) or the R-A2 owner-gated parametric puller (TVM-aware: CALLTOKEN counts as
-  a call). Kit dispatcher + pull = T1; puller only = T2. Cross-tx split R-A1 (`split_xtx`, share ≤ 0.99, 98/2).
+  a call). Kit dispatcher + pull = Confirmed; puller only = Likely. Cross-tx split R-A1 (`split_xtx`, share ≤ 0.99, 98/2).
 - D2 `split_pull` single-tx split through a contract (0.60–0.95, 2–3 recipients).
-- T-3 `tron_approval`: 10^46 with feeLimit 35 TRX = `approval_fingerprint` (T1), 10^46 otherwise (T2); `daea85c5(address)`
-  (T2); approve(exact) with feeLimit 300 TRX followed by transfer(spender, 0|amount) (T2, T1 with ≥ 3 victims);
-  increaseApproval MAX to a < 30-day-old EOA or a kit/puller contract (T3). A spender with any of these that then calls
+- T-3 `tron_approval`: 10^46 with feeLimit 35 TRX = `approval_fingerprint` (Confirmed), 10^46 otherwise (Likely); `daea85c5(address)`
+  (Likely); approve(exact) with feeLimit 300 TRX followed by transfer(spender, 0|amount) (Likely, Confirmed with ≥ 3 victims);
+  increaseApproval MAX to a < 30-day-old EOA or a kit/puller contract (Suspicious). A spender with any of these that then calls
   `transferFrom` gets `eoa_spender_pull`.
 - T-4 `prefund_approve`: whole-TRX 5–100 transfer to a wallet that approves the funder or a contract it created within
-  6 h (T3; ≥ 3 victims with the same amount T2). Payout role `funder` links the spender to the funder.
+  6 h (Suspicious; ≥ 3 victims with the same amount Likely). Payout role `funder` links the spender to the funder.
 - T-5 `bait_payable` on TRON: payable bait(address) on a contract with bait selectors; `claimer_split` when the value is
-  min(balance − 50 TRX, 0.8·balance) (post-call balance from getaccount) → T1 with the kit dispatcher.
+  min(balance − 50 TRX, 0.8·balance) (post-call balance from getaccount) → Confirmed with the kit dispatcher.
 - T-6 `perm_hijack`: AccountPermissionUpdate leaving the account's own key insufficient (owner, or all actives) on an
   account ≥ 30 days old, where one foreign key alone (or with the account's own key) can sign — several foreign keys that
-  must co-sign are an organisation multisig and are skipped; subject = heaviest foreign key; T3, ≥ 3 accounts T2; an outflow whose signature
-  recovers to the controller key = `perm_hijack_drain` T1.
+  must co-sign are an organisation multisig and are skipped; subject = heaviest foreign key; Suspicious, ≥ 3 accounts Likely; an outflow whose signature
+  recovers to the controller key = `perm_hijack_drain` Confirmed.
 - T-7 `fixed_fee`: whole-TRX transfer 5–100 from the puller (or recipient) within 60 s after a third-party pull; ≥ 2 hits
-  with the same amount T3, ≥ 3 victims T2.
-- T-8 `zero_transfer_spoof`: ≥ 3 zero-value USDT legs out of other wallets in one chunk; T3 only, no victims/drains.
+  with the same amount Suspicious, ≥ 3 victims Likely.
+- T-8 `zero_transfer_spoof`: ≥ 3 zero-value USDT legs out of other wallets in one chunk; Suspicious only, no victims/drains.
 - T-9 `tron_eoa_pull` (D8 analogue): transferFrom signed by an account for another account; guards: labels, contract
   victims, service volume (TRON_SIGNER_MAX_TXS / _VICTIMS_RUN), own deposit wallets (TRON_SAME_OWNER_FUNDINGS),
-  whole-token amounts excluded from the multi count; T3, 3+ victims / 24 h T2, T1 only with `tron_max_approval` +
+  whole-token amounts excluded from the multi count; Suspicious, 3+ victims / 24 h Likely, Confirmed only with `tron_max_approval` +
   an independent signal (`detectors.TRON_PULL_T1_WITH`). T-10 `tron_contract_pull` (D3 analogue): a non-kit contract
-  pulling 3+ non-signers / 24 h, T3; T2 with owner-gated code or a split. Contract-info lookups have their own
+  pulling 3+ non-signers / 24 h, Suspicious; Likely with owner-gated code or a split. Contract-info lookups have their own
   budget (TRON_GENERIC_MAX_LOOKUPS) so the kit rules are never starved.
 
 ## Tiers / score
 - Rule tier (detectors.assign_tier + rollup caps, kept as `rule_tier` on roll-up rows): as listed per detector.
 - Final tier = policy.py (precision audit 2026-11-28), lower-only, over every stored subject on every roll-up:
   - poisoning (`poison_*` / `spoof_split` evidence or the poisoner code `transferFrom(address[],address[],address[],uint256[])`
-    + `events()`) -> `category = "poisoning"`, tier T3, out of the tier counts and drain totals (data.json `poisoning`).
-  - T1 Confirmed only with a kit fingerprint (policy.STRONG) or codeclass `drainer_code` + an observed third-party pull.
-  - codeclass `legit_code` -> T3 unless kit evidence; service shapes (contract re-pulling a victim on another day; EOA
-    round payments swept whole, < 3 USD median fees, pulls fanned out to many recipients) -> T3 unless kit evidence.
-  - policy.WEAK labels (measured ~0 % precision) are T3-only; `split_xtx` / `share_grid` count only on drainer-shaped
-    contracts (`drainer_code` / `tiny`); otherwise the rule tier capped at T2 (Likely).
-  - rescues: TRON permission hijack T2 when a drain recipient is shared by >= 2 hijacking keys (crew), else T3;
-    `eoa_spender_multi` T2 only if the victim-harm test passes (one collector, priced, non-round pulls).
+    + `events()`) -> `category = "poisoning"`, tier Suspicious, out of the tier counts and drain totals (data.json `poisoning`).
+  - Confirmed only with a kit fingerprint (policy.STRONG) or codeclass `drainer_code` + an observed third-party pull.
+  - codeclass `legit_code` -> Suspicious unless kit evidence; service shapes (contract re-pulling a victim on another day; EOA
+    round payments swept whole, < 3 USD median fees, pulls fanned out to many recipients) -> Suspicious unless kit evidence.
+  - policy.WEAK labels (measured ~0 % precision) are Suspicious-only; `split_xtx` / `share_grid` count only on drainer-shaped
+    contracts (`drainer_code` / `tiny`); otherwise the rule tier capped at Likely.
+  - rescues: TRON permission hijack Likely when a drain recipient is shared by >= 2 hijacking keys (crew), else Suspicious;
+    `eoa_spender_multi` Likely only if the victim-harm test passes (one collector, priced, non-round pulls).
 - codeclass (stored metadata: size, selectors, sig_names, verified / TRON names, bytecode flags): drainer_code /
   poisoner / legit_code / tiny / generic / eoa, stored in contracts.code_class.
 - score 0–100 = documented additive weights in constants; tier is the published field.
@@ -248,9 +248,13 @@ seeds(address,chain NULL,label,source,added) · meta(k,v)
 `drainerwatch run [--chains eth,bsc,base,tron] [--max-blocks N] [--budget-sec S] [--env-file F]` (scan + detect + render)
 `drainerwatch loop --interval 60` (for a Linux box) · `drainerwatch render` · `drainerwatch seeds`
 `drainerwatch backtest --chain eth --from-block A --to-block B` (no cursor change)
-Alerts (alerts.py): Telegram if `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` set, on new T1/T2 only; else no-op.
+Alerts (alerts.py): Telegram if `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` set, on new Confirmed / Likely only; else no-op.
 
 ## Data contract: `site/data.json` (fetched by the web app; embedded into the template fallback at `/*__DATA__*/null`)
+
+Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` field and in `totals.tiers`: `T1` = Confirmed,
+`T2` = Likely, `T3` = Suspicious. The dashboard shows only the names.
+
 ```json
 {
   "generated_at": "2026-11-23T10:00:00Z",
@@ -304,7 +308,7 @@ Alerts (alerts.py): Telegram if `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` set, on 
 }
 ```
 Limits: contracts ≤ 2000 (sorted tier, last_seen desc), drains last 500, evidence ≤ 20 per contract. `wallets`: addresses
-in `freezable`, then payout wallets of T1/T2 subjects (by subject usd), then `operators`; ≤ 400 wallets, ≤ 50 inflows and
+in `freezable`, then payout wallets of Confirmed / Likely subjects (by subject usd), then `operators`; ≤ 400 wallets, ≤ 50 inflows and
 ≤ 50 known outflows each (`n_in` / `total_in_usd` count every inflow). The web app opens a wallet case at
 `#wallet:<chain>:<address>`.
 
@@ -321,7 +325,7 @@ prefers-reduced-motion. `drainerwatch render` copies `web/dist` into `site/` whe
 
 ## Dashboard fallback (template.html, single file, no external JS/CSS CDNs, English)
 Used by `drainerwatch render` when `web/dist` is absent (no Node) and kept on the `data` branch until Pages overlays the app.
-Analyst-console style like freezewatch: KPI strip (T1/T2/T3, victims 24h, USD 24h/7d, chain lag),
+Analyst-console style like freezewatch: KPI strip (Confirmed / Likely / Suspicious, victims 24h, USD 24h/7d, chain lag),
 filterable/sortable contracts table (chain, tier, labels, search by address), detail drawer per contract
 (evidence txs with explorer links, payout split bar, family, first/last seen, DEPLOYER block: address,
 creation tx, factory, funder + funder entity, other contracts by same deployer; VASP LINKS block: table of

@@ -23,8 +23,8 @@ export function DrainLedger({ model, onOpen }: { model: Model; onOpen: (c: Case)
   return (
     <div className="card card-pad margin ruled ledger-wrap">
       <div className="filters small-filters" role="group" aria-label="Which drains">
-        <button className="chipf" aria-pressed={!all} onClick={() => { setAll(false); setN(PAGE) }}>Confirmed and strong</button>
-        <button className="chipf" aria-pressed={all} onClick={() => { setAll(true); setN(PAGE) }}>All tracked, with suspects</button>
+        <button className="chipf" aria-pressed={!all} onClick={() => { setAll(false); setN(PAGE) }}>Confirmed and likely</button>
+        <button className="chipf" aria-pressed={all} onClick={() => { setAll(true); setN(PAGE) }}>All, including suspicious</button>
       </div>
       {rows.length ? (
         <table className="ledger">

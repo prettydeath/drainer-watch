@@ -1,0 +1,93 @@
+# Method and enrichment
+
+How the case files are filled in after a subject is flagged, and what the scanner cannot see.
+
+## Freezable now
+
+`freezable` in data.json lists issuer-freezable stablecoin balances (>= 100 USD) currently held by Confirmed / Likely subjects and
+their payout wallets (operator, affiliate, collector, customer, worker, funder; an address linked to several subjects keeps
+its best-tier link): USDT on Ethereum and TRON (Tether, blacklist `isBlackListed(address)` 0xe47d6060, checked on both
+contracts) and USDC on Ethereum and Base (Circle, `isBlacklisted(address)` 0xfe575a87). Each row: chain, address, role,
+drainer, drainer_tier, token, symbol, issuer, balance, usd, already_frozen, checked_at; `freezable_total` sums the USD
+not yet frozen per issuer. Balances come from batched `eth_call` (TRON: `triggerconstantcontract`), at most 300 addresses
+per run, cached 30 min, time-boxed inside the run budget; failures never stop a run. BSC "USDT" (Binance-Peg BSC-USD)
+is not a Tether token and has no issuer freeze, so BSC is skipped.
+
+## Exposure of approval-based subjects
+
+Every run resolves the code status of each Confirmed / Likely subject (`is_contract`, eth_getCode / TRON getcontractinfo, <= 200
+per run, cached in `codes`) and, for subjects with approval evidence (D9 kit amount, N4 dust approval, TRON approvals),
+reads the current `allowance(victim, spender)` and the victim's balance of that token (<= 200 pairs per run, cached
+30 min). data.json: `open_allowances: [{victim, token, symbol, allowance ('unlimited' above 10^36), victim_balance,
+usd_at_risk, pulled, checked_at}]` and `pulled` (the spender has executed any pull) per subject, `exposure_total_usd`
+at top level. An EOA spender with no code and at most 3 transactions that received the MS kit approval amount gets the
+label `oneshot_spender` and the family name "MS Drainer one-shot spender (wallet randomizer)" (the kit creates a fresh
+spender per visitor, funds it with gas and pulls later).
+
+## Deployer and VASP links
+
+* Labels: [wallet-attribution](https://github.com/prettydeath/wallet-attribution) CSVs, refreshed every 24 h.
+* Deployer: top-level creation seen on ETH (`tx.from`), else Etherscan `getcontractcreation` (`tx.from` of the creation
+  tx; a creating contract is recorded as `factory`), else **unknown. A deployer is never guessed.**
+  Funder = first incoming native transfer to the deployer (Etherscan `txlist`/`txlistinternal`).
+* Links: `direct` (transfer to a labelled wallet, high), `deposit_sweep` (an address that received from a drainer or
+  payout wallet and forwarded to an exchange-labelled wallet within 72 h: probable deposit address, **medium**, both
+  txs kept), `funding` (labelled funder of the deployer, high). `vasps[]` aggregates per entity for requests.
+
+## Scanning and limitations
+
+* **Backtest (2026-11-23).** `tests/backtest/` holds a blind backtest on 202 real ETH incidents (74 ScamSniffer /
+  wallet-attribution seeds, 2025-01 .. 2026-11) split by seed component into dev/holdout; see `report_dev_*.md`,
+  `report_holdout_*.md`. In that set almost every drain is a **single-recipient pull** (an operator EOA calling
+  `transferFrom`, or an operator's 7702 account); DaaS-style split pulls (D2) did not occur. Before D8 the blind recall
+  was 0 % on both splits. Recall at Confirmed / Likely remains low; most D8 hits are Suspicious leads because custodial sweepers (exchanges,
+  payment gateways) produce the same on-chain shape (hundreds per 120 blocks before the nonce filters).
+* **Block source.** Default per chain (`constants.CHAINS[..]["source"]`): **receipts on ETH and Base, logs on BSC**;
+  `--source` / `DRAINERWATCH_SOURCE` override all chains. `eth_getBlockReceipts` gives logs plus from/to of every tx (no
+  tx lookups, works on historical blocks where publicnode refuses archive getLogs) and enables D8 and R-A1. Measured
+  2026-11-23 on 20 recent blocks per chain (incl. the ETH full-block pass), logs vs receipts: ETH 23.0 vs 37.1 MB,
+  7.5 vs 14.2 s, and the logs path hit the 400 tx-lookup cap inside those 20 blocks (candidates silently dropped);
+  Base 0.6 vs 2.7 MB, 0.6 vs 1.2 s; BSC 4.0 vs 10.7 MB but 1.4 vs 22.9 s (856 code + 355 nonce lookups for D8), i.e.
+  ~15 min for the default 800 BSC blocks per run, beyond the 300 s budget, so BSC stays on logs (no D8 / R-A1 there).
+
+* **Parallel chains.** Each watch run scans every chain in its own GitHub Actions job (matrix, own time budget, own
+  database shard `drainerwatch-<chain>.sqlite.gz` in the `data-latest` release); a final job merges the shards into the
+  main database (scan state replaced per chain, enrichment tables kept) and does the roll-up, enrichment, exposure,
+  alerts and render. `python -m drainerwatch scan --chain C` / `merge` / `finish` are the same steps locally. Chunks are
+  fetched one ahead in a background thread (the scanner is bound by RPC latency, not CPU).
+* **Head-first scanning.** A run takes up to `max_blocks` (about 15 min of each chain: ETH 150, Base 4 500 at 0.2 s
+  blocks, BSC 2 400 at 0.45 s, TRON 600) and stops at its time budget; the next run continues from the cursor. Only when
+  a chain is more than 45 min of chain time behind does the next run jump to the head and record the skipped range
+  (`data.json` `chains[c].gaps` / `gap_blocks`, "not scanned: N blocks" in the top bar). Skipped ranges are not
+  back-filled automatically. On the free public RPC (publicnode) Base and BSC are latency-bound (measured locally
+  2026-11-24: Base 3.2-4.0 blocks/s with receipts against 5 produced per second; BSC 2.5 blocks/s with getLogs against
+  2.2); if a chain cannot keep up, set `BASE_RPC_URL` / `BSC_RPC_URL` (repository secrets, already passed to the jobs)
+  to a faster endpoint.
+* **No traces.** Everything comes from logs and top-level transactions (W3 asks Etherscan for the internal transfers of
+  the few bait txs, capped per run). Factory/CREATE2 (internal) creations are not visible
+  on any chain, contract creations are scanned on ETH only (none on BSC/Base), and native-coin internal splits are
+  not visible; native drains are therefore under-counted. Only ERC-20 `Transfer`
+  legs are analysed; ERC-721/1155 are ignored (ApprovalForAll is used only to match seeds).
+* **Public RPC.** publicnode currently refuses address-less multi-block `eth_getLogs`; the client falls back to one
+  `getLogs` per block inside JSON-RPC batches. Backlog is reported as `lag_blocks` per chain, not hidden. The ETH full
+  block pass (type-4, creations, red-flag payable) runs on ETH only; at most 400 creations per run are analysed.
+* **Approvals** are stored only for spenders that are seeds / known drainers / approved by 3+ owners in a block chunk,
+  never allowlisted, kept 7 days (D3 candidate generation). Tx lookups and code lookups are capped per chunk.
+* **False-positive guards.** Allowlist of routers/settlers/Safe/4337 EntryPoints (`constants.ALLOWLIST`, extend in
+  `data/allowlist.csv`), wallet-attribution `defi/mev/exchange/bridge` labels, contract victims are ignored (except
+  7702-delegated EOAs), transfers below 1 USD ignored where a price is known, fake lookalike tokens (non-ASCII or
+  within one edit of USDT/USDC/... on a non-canonical contract) are treated as address poisoning and skipped.
+  USD is only known for stablecoins/wrapped natives by address; other tokens show amount only.
+  Allowlisted subjects and payout wallets are dropped on every roll-up and their stored evidence is purged.
+  Redemption guard: a tx that mints/burns a token whose contract or burner is `tx.to` (or pays 4+ recipients with a burn
+  each) is a vault redemption, not a split; D2 needs 2-3 recipients. Verified-source cap: an Etherscan-verified contract
+  (a proxy counts via its implementation; `getsourcecode`, cached, <= 30 calls per run, ETH only) whose only behavioural
+  evidence is split_pull / split_xtx / multi_victim_pull is capped at Suspicious (`verified_capped`); the contract name is shown
+  in the case file. Unpriced single-victim cap: a split_pull / split_xtx subject with exactly one victim, no priced amount
+  (USD 0 / unknown) and no other behavioural or kit evidence is capped at Suspicious (`unpriced_capped`): fee-on-transfer and
+  tax-router tokens split every transfer the same way. This matters most on BSC, where source verification is not
+  available on our Etherscan plan. On chains without source verification for us (BSC, Base) a split with a single victim
+  stays Likely only with a kit fingerprint or other behaviour (a kit-like share, W11, is not enough: token taxes split the same way) (`unverified_split_capped`). A capped subject
+  (`unpriced_capped`, `verified_capped`, `tron_split_capped`, `unverified_split_capped`) is never re-raised by a K14
+  cross-chain twin or by cluster inheritance, and a twin without its own behavioural evidence is lifted to Likely at most.
+* Etherscan calls are best effort (free plans may not cover BSC/Base); failures never break a run.

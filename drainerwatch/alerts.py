@@ -1,4 +1,4 @@
-"""Optional Telegram alerts on NEW T1/T2 contracts. No TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID -> no-op.
+"""Optional Telegram alerts on NEW Confirmed / Likely (T1/T2) contracts. No TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID -> no-op.
 The bot token is never logged (only HTTP status)."""
 import html
 import logging
@@ -24,10 +24,13 @@ def send_message(text):
     r.raise_for_status()
 
 
+TIER_NAME = {"T1": "Confirmed", "T2": "Likely", "T3": "Suspicious"}
+
+
 def format_message(c, evidence):
     e = lambda x: html.escape(str(x), quote=False)  # noqa: E731
     ex = CHAINS[c["chain"]]["explorer"]
-    lines = [f"<b>{e(c['tier'])} drainer candidate</b> on {e(c['chain'])} (score {c['score']})",
+    lines = [f"<b>{e(TIER_NAME.get(c['tier'], c['tier']))} drainer</b> on {e(c['chain'])} (score {c['score']})",
              f"<code>{e(c['address'])}</code>", f"{ex}/address/{e(c['address'])}",
              f"labels: {e(', '.join(c['labels']))}; victims {c['victims']}; drains {c['drains']}; usd {c['usd']}"]
     for ev in evidence[:3]:
