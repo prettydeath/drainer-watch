@@ -281,3 +281,12 @@ def test_revive_once_returns_lost_to_pending_and_runs_once():
     assert pend(conn) == [(100, 999), (2000, 2099)] and G.counters(conn, "eth")["lost_blocks"] == 0
     G.settle(conn, "eth", 100, 199, G.LOST, NOW)
     assert G.revive_once(conn, "eth", "t", NOW) == 0 and G.counters(conn, "eth")["lost_blocks"] == 100
+
+
+def test_null_receipts_probe_pauses_never_lost():
+    conn = connect(":memory:")
+    G.add_gap(conn, "eth", 100, 999, NOW)
+    msg = "receipts for block 999 came back null 5 times (transient)"
+    assert not G.is_missing(msg)
+    assert run(conn, Scan(), probe=G._guard(boom(msg))) == 0 and pend(conn) == [(100, 999)]
+    assert G.counters(conn, "eth")["lost_blocks"] == 0

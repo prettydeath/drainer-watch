@@ -10,6 +10,7 @@ import time
 
 from .constants import BACKFILL_MAX_TRIES, BACKFILL_MIN_SEC, BACKFILL_RESERVE_SEC, CHAINS, GAP_HORIZON_SEC, LOG_TOPICS
 from .db import meta_get, meta_set
+from .rpc import NULL_TRIES
 from .util import HttpError, env, now_ts, redact
 
 log = logging.getLogger("drainerwatch.gaps")
@@ -200,6 +201,7 @@ def _guard(fn):
             return fn(n)
         except HttpError as e:
             if is_missing(e):
+                log.info("probe %d: history gone (%s)", n, redact(e))
                 return False
             raise
     return probe
@@ -235,7 +237,7 @@ def run_backfill(conn, chain, st, sec, rpc, sd, labels, prices, deadline, max_bl
     else:
         from .scan import scan_chain
         if chain in REVIVE_NULL_RECEIPTS:
-            revive_once(conn, chain, "null-receipts-2026-11-30")
+            revive_once(conn, chain, "null-receipts-2026-11-30b")
         source = st.get("source") or (env("DRAINERWATCH_SOURCE", "") or cfg.get("source", "logs")).lower()
 
         def scan(a, b, dl):
@@ -245,9 +247,14 @@ def run_backfill(conn, chain, st, sec, rpc, sd, labels, prices, deadline, max_bl
 
         def probe(n):
             if rpc.call("eth_getBlockByNumber", [hex(n), False], retries=3) is None:
+                log.info("%s: probe %d: node has no such block, history gone", chain, n)
                 return False
-            if source == "receipts":           # one null is not proof: publicnode answers null now and then
-                return rpc.receipts_of(n) is not None
+            if source == "receipts":
+                # null receipts for a block the node has is NOT proof of pruned history: behind publicnode's balancer
+                # some backends lack old receipts and a runner can stick to one. Pause (retry next run), never lost.
+                if rpc.receipts_of(n) is None:
+                    raise HttpError(f"receipts for block {n} came back null {NULL_TRIES} times (transient)")
+                return True
             rpc.call("eth_getLogs", [{"fromBlock": hex(n), "toBlock": hex(n), "topics": [LOG_TOPICS]}], retries=3)
             return True
     return backfill(conn, chain, st["head"], scan, _guard(probe), deadline - BACKFILL_RESERVE_SEC, speed, mb)
