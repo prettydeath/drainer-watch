@@ -232,15 +232,20 @@ def test_rollup_caps_a_subject_whose_pulls_were_trades_and_drops_its_drains():
     (r,) = rollup.rollup(ctx.conn, SeedSet(), {})
     assert r["tier"] == "T2" and "eoa_spender_multi" in r["labels"]      # harm test passes: looks like a drainer
     _mark(ctx.conn, txs, vs)
-    (r,) = rollup.rollup(ctx.conn, SeedSet(), {})
-    assert r["tier"] == "T3" and tradeguard.CAP_TRADE in r["labels"] and r["victims"] == 0 and r["usd"] == 0
+    assert rollup.rollup(ctx.conn, SeedSet(), {}) == []                   # all its "victims" traded: a market maker, dropped
     assert ctx.conn.execute("SELECT COUNT(*) FROM drains").fetchone()[0] == 0
-    # settlement-only verdicts -> fp_settlement
+    # settlement-only verdicts: dropped too
     ctx = make_ctx()
     txs = _store_pulls(ctx.conn, BEEF, vs)
     _mark(ctx.conn, txs, vs, "settlement")
+    assert rollup.rollup(ctx.conn, SeedSet(), {}) == []
+    # mostly trades with one unexplained pull: kept as a lead (T3) with the cap label
+    vs5 = [a(0xB1), a(0xB2), a(0xB3), a(0xB4), a(0xB5)]
+    ctx = make_ctx()
+    txs = _store_pulls(ctx.conn, BEEF, vs5)
+    _mark(ctx.conn, txs[:4], vs5[:4])
     (r,) = rollup.rollup(ctx.conn, SeedSet(), {})
-    assert r["tier"] == "T3" and tradeguard.CAP_SETTLE in r["labels"]
+    assert r["tier"] == "T3" and tradeguard.CAP_TRADE in r["labels"] and r["victims"] == 1
 
 
 def test_rollup_partial_trades_only_drop_those_pulls():
@@ -401,5 +406,5 @@ def test_rollup_drops_drains_of_other_victims_of_a_judged_tx():
               " VALUES('eth',?,1,?,?,?,?,'USDC',6,'137.52562',137.53,?)", (h, TS, V0859B, BEEF, USDC, FEE2))
     c.commit()
     _mark(c, [h, h], [V0859A, V0859B])
-    (r,) = rollup.rollup(c, SeedSet(), {})
-    assert r["tier"] == "T3" and r["usd"] == 0 and c.execute("SELECT COUNT(*) FROM drains").fetchone()[0] == 0
+    assert rollup.rollup(c, SeedSet(), {}) == []                          # every pull a trade: not published at all
+    assert c.execute("SELECT COUNT(*) FROM drains").fetchone()[0] == 0

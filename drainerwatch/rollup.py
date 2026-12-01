@@ -539,8 +539,10 @@ def rollup(conn, seeds, labels, now=None):
         tier = assign_tier(lb, len(victims), active)
         cap = trade_cap(p, lb, (chain, addr) in settle_funded)
         if cap:
+            if not victims and not n_dr:
+                continue                   # every pull was a trade / settled order: a market maker, not a suspect at all
             lb |= p["trade_types"] | {cap}
-            tier = "T3"                    # its "victims" got the other side of the trade back: not a drainer
+            tier = "T3"                    # mostly trades, a few pulls left unexplained: a lead only
         if (chain, addr) in settle_funded:
             lb.add(tradeguard.SETTLE_FUNDED)
         if not tier:
