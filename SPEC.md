@@ -262,6 +262,16 @@ domain_dns(domain PK,resolved_at,tries,status ok|nxdomain|noanswer|error,cname) 
   -- latest DoH resolve; due: never resolved (newest first), first_seen < 7 d and resolved_at > 24 h old, error after 1 h (3 tries max)
 domain_ips(domain,ip,first_seen,last_seen, PRIMARY KEY(domain,ip))   -- history; current = last_seen equals domain_dns.resolved_at
 ip_asn(ip PK,asn NULL,prefix,cc,asname,checked_at) · asn_names(asn PK,name,cc,checked_at)   -- Team Cymru, re-checked after 7 d
+domain_archive(domain PK,tries,checked_at,status archived|pending|error|exists,job_id,snapshot_ts 'YYYYMMDDhhmmss',snapshot_url,note) WITHOUT ROWID
+  -- Wayback Machine capture (wayback.py): listed non-baseline domains whose domain_dns.status = 'ok', newest first_seen first. Order per
+  -- candidate: CDX (`/cdx/search/cdx?url=<domain>&output=json&limit=-1&from=<first_seen yyyymmdd>`): a capture exists -> 'exists', no request;
+  -- else Save Page Now: with IA_ACCESS_KEY + IA_SECRET_KEY SPN2 (POST /save url=https://<domain>/ capture_outlinks=0 capture_screenshot=1
+  -- skip_first_archive=1 if_not_archived_within=7d, header `Authorization: LOW <access>:<secret>`, Accept: application/json -> {job_id};
+  -- GET /save/status/<job_id>: success -> 'archived' (timestamp, original_url), pending -> 'pending' (checked again next run), error -> 'error');
+  -- without keys GET /save/https://<domain>/ (no redirect followed; snapshot time from Location / Content-Location). 'error' is retried after
+  -- WAYBACK_RETRY_SEC 6 h, WAYBACK_MAX_TRIES 3 (tries counts capture requests). Per run: WAYBACK_PER_RUN 10 keyed / WAYBACK_PER_RUN_ANON 3,
+  -- WAYBACK_TIME_BOX 15 s, pacing 9 s keyed / 5 s anonymous; 429, 520-523, 401/403 stop the pass and set meta wayback:cooldown_until = now + WAYBACK_COOLDOWN_SEC 1 h.
+  -- Keys: sent only to web.archive.org, never logged or stored. run() result gains out['wayback'] = {checked, existing, saved, pending, errors, stopped}.
 domain_links(domain,chain,address,role contract|payout|deployer, PRIMARY KEY(domain,chain,address))
   -- only addresses on the scanned page that already exist as a flagged contract, or as a payout wallet / deployer of a
   -- Confirmed / Likely drainer (service sweeps and poisoning excluded)
@@ -271,7 +281,7 @@ domain_links(domain,chain,address,role contract|payout|deployer, PRIMARY KEY(dom
 `drainerwatch run [--chains eth,bsc,base,tron] [--max-blocks N] [--budget-sec S] [--env-file F]` (scan + detect + render)
 `drainerwatch loop --interval 60` (for a Linux box) · `drainerwatch render` · `drainerwatch seeds`
 `drainerwatch domains [--db F] [--budget-sec S] [--limit N] [--force]` (domain feeds + urlscan; `finish` runs the same step inside its own
-sub-budget DOMAINS_TIME_BOX = 85 s (DNS pass: DNS_PER_RUN 80 domains, DNS_TIME_BOX 15 s, 8 worker threads; sqlite writes on the main thread), never longer than the budget left minus 20 s; failures are logged, never raised)
+sub-budget DOMAINS_TIME_BOX = 105 s (DNS pass: DNS_PER_RUN 80 domains, DNS_TIME_BOX 15 s, 8 worker threads; sqlite writes on the main thread), never longer than the budget left minus 20 s; failures are logged, never raised)
 `drainerwatch backtest --chain eth --from-block A --to-block B` (no cursor change)
 Alerts (alerts.py): Telegram if `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` set, on new Confirmed / Likely only; else no-op.
 
@@ -299,8 +309,11 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
                                 "first_seen": "…Z", "last_seen": "…Z", "past": true}]},   // dns null = never resolved; current IPs first, `past` = not in the latest answer, max 8
                "shared_host": false, "shared_platform": null,    // true + "pages.dev" for subdomains of free hosts (SHARED_HOSTS)
                "linked": [{"chain": "eth", "address": "0x… (the case)", "tier": "T1", "via": "contract|payout|deployer",
-                           "page_address": "0x… (only when via != contract)"}]}],
+                           "page_address": "0x… (only when via != contract)"}],
+               "archive": {"status": "archived|exists|pending|error", "snapshot_ts": "…Z or empty", "snapshot_url": "https://web.archive.org/web/<ts>/https://<domain>/ or null"}}],   // null = not attempted; the URL is shown as text, never a link
   "domains_total": {"listed": 0, "baseline": 0, "new_24h": 0, "new_7d": 0, "linked": 0, "resolved": 0,
+                    "archived": 0,                                        // domains with a Wayback capture of their own (status archived|exists), all listed domains
+                    "index": {"file": "domains-index.txt", "count": 0, "generated_at": "…Z"},   // absent in older data.json or when nothing is listed
                     "top_asn": [{"asn": "AS13335", "asname": "…", "cc": "US", "n": 0}],     // top 8 by distinct 7-day domains, shared hosts excluded
                     "shared_hosts": [{"platform": "pages.dev", "n": 0}]},
   "contracts": [{"chain": "eth", "address": "0x…", "tier": "T1", "score": 90, "source": "detector|scamsniffer|local",
@@ -350,6 +363,9 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
 ```
 `domains`: the newest 300 listed non-baseline domains (first_seen desc), at most 5 `linked` cases each, best tier first; baseline domains
 (listed before we started watching, ~460k) are only counted. A domain never changes a rating (policy.py / codeclass.py do not read it).
+`site/domains-index.txt` (written by render next to data.json when the domains table changed since the last write, signature in meta
+`domains_index:sig`; else kept, rewritten when missing): UTF-8, LF, one line per listed domain sorted by domain, `domain<TAB>first_seen ISO or empty (baseline)<TAB>sources comma names`;
+~456k lines, ~15 MB raw / ~2.7 MB gzip. The page fetches it only on request. The Domains-tab CSV export gains a `wayback_snapshot` column.
 Limits: contracts ≤ 2000 (sorted tier, last_seen desc), drains last 500, evidence ≤ 20 per contract. `wallets`: addresses
 in `freezable`, then payout wallets of Confirmed / Likely subjects (by subject usd), then `operators`; ≤ 400 wallets, ≤ 50 inflows and
 ≤ 50 known outflows each (`n_in` / `total_in_usd` count every inflow). The web app opens a wallet case at
@@ -360,7 +376,7 @@ Vite + React + TypeScript + Tailwind + shadcn/ui, Recharts v3 through the shadcn
 Source Serif 4 font is self-hosted (no runtime CDN). Built in CI (`pages.yml`: `npm ci && npm run build` in `web/`)
 and copied over `site/` next to `data.json`, which the app fetches at runtime (`base: './'`). Layout (approved
 design V7): money flow hero, kit radar, case files (Confirmed and Strong open, Suspect collapsed, paged), latest
-drains and exchanges, method and scan coverage; the Domains tab (`#domains`) holds the drainer-domain table (Resolves-to column: IPs with ASN, NXDOMAIN, past IPs, shared-host note; top-ASN line) (defanged text with a copy button, never a link; CSV export; linked-case chips) and the case file gets a "Domains seen with this address" block when `domains` is present (the template.html fallback does not render domains) (lag and "not scanned yet / lost / filled" gap blocks per chain). `#chain:address` opens a
+drains and exchanges, method and scan coverage; the Domains tab (`#domains`) holds the drainer-domain table (Resolves-to column: IPs with ASN, NXDOMAIN, past IPs, shared-host note; top-ASN line) (defanged text with a copy button, never a link; CSV export; linked-case chips; a search box over the published rows with an "N of M" count and, when `domains_total.index` exists, a button that downloads `domains-index.txt` once and lists up to 100 matches; `#domains?q=text` fills the box; an archive note per row: snapshot address as copyable text, never a link) and the case file gets a "Domains seen with this address" block when `domains` is present (the template.html fallback does not render domains) (lag and "not scanned yet / lost / filled" gap blocks per chain). `#chain:address` opens a
 case spread; the search covers every address and transaction in data.json. Label names and explanations come from
 `template.html` (`web/scripts/vocab.mjs` at build time), so new labels are named in one place.
 Motion is limited to flow particles, radar sweep, page turn and a one-time address scramble; all off under

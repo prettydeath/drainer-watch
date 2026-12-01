@@ -62,11 +62,13 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
   const [query, setQuery] = useState('')
   const [withSuspects, setWithSuspects] = useState(false)
   const [tab, setTab] = useState<Tab>(() => parseRoute(location.hash).tab || 'overview')
+  const [domQuery, setDomQuery] = useState(() => parseRoute(location.hash).query || '')    // '#domains?q=...' fills the domain search
 
   // #analytics / #overview pick the tab; deep link #chain:address opens the case spread over either tab
   const syncHash = useCallback(() => {
     const r = parseRoute(location.hash)
     if (r.tab) setTab(r.tab)
+    if (r.query !== undefined) setDomQuery(r.query)
     setWallet(r.walletRef || null)
     const h = r.caseRef
     if (!h) { setOpen(null); return }
@@ -151,7 +153,7 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
         </main>
       ) : tab === 'domains' ? (
         <main id="panel-domains" role="tabpanel" aria-labelledby="tab-domains">
-          <Boundary what="domains"><Suspense fallback={<p className="sect muted">Loading the domains…</p>}><DrainerDomains model={model} onOpen={openCase} /></Suspense></Boundary>
+          <Boundary what="domains"><Suspense fallback={<p className="sect muted">Loading the domains…</p>}><DrainerDomains model={model} onOpen={openCase} initialQuery={domQuery} /></Suspense></Boundary>
         </main>
       ) : (
       <main id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">

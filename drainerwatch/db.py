@@ -114,6 +114,10 @@ CREATE TABLE IF NOT EXISTS ip_asn (              -- Team Cymru origin lookup per
 CREATE TABLE IF NOT EXISTS asn_names (           -- Team Cymru AS name per ASN
     asn TEXT PRIMARY KEY, name TEXT, cc TEXT, checked_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS domain_archive (      -- Wayback Machine capture of a listed domain (wayback.py); status archived|pending|error|exists
+    domain TEXT PRIMARY KEY, tries INTEGER NOT NULL DEFAULT 0, checked_at INTEGER NOT NULL, status TEXT NOT NULL, job_id TEXT,
+    snapshot_ts TEXT, snapshot_url TEXT, note TEXT
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS alerted (chain TEXT NOT NULL, address TEXT NOT NULL, tier TEXT, sent_at INTEGER,
     PRIMARY KEY (chain, address));
 """

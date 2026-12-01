@@ -293,16 +293,17 @@ def test_run_never_raises(monkeypatch):
     monkeypatch.setattr(domains, "refresh_feeds", lambda *a, **k: 1 / 0)
     monkeypatch.setattr(domains, "urlscan_pass", lambda *a, **k: 1 / 0)
     monkeypatch.setattr(domains, "dns_pass", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(domains.wayback, "wayback_pass", lambda *a, **k: 1 / 0)
     assert domains.run(conn, time_box=60, now=NOW) == {}
 
 
 # ---------- render ----------
-DOMAIN_KEYS = {"domain", "sources", "first_seen", "urlscan", "linked", "dns", "shared_host", "shared_platform"}
+DOMAIN_KEYS = {"domain", "sources", "first_seen", "urlscan", "linked", "dns", "shared_host", "shared_platform", "archive"}
 
 
 def test_empty_payload_shape():
     p = build_payload(db(), now=NOW)
-    assert p["domains"] == [] and p["domains_total"] == dict(listed=0, baseline=0, new_24h=0, new_7d=0, linked=0, resolved=0, top_asn=[], shared_hosts=[])
+    assert p["domains"] == [] and p["domains_total"] == dict(listed=0, baseline=0, new_24h=0, new_7d=0, linked=0, archived=0, resolved=0, top_asn=[], shared_hosts=[])
 
 
 def test_render_domains_and_case_blocks(monkeypatch):
@@ -315,7 +316,7 @@ def test_render_domains_and_case_blocks(monkeypatch):
     net(monkeypatch, {SEARCH: Resp(200, fx("urlscan_search.json")), DOM: Resp(200, fx("dom_page.html"))})
     domains.urlscan_pass(conn, NOW, domains._clock() + 45, 1, "k")
     p = build_payload(conn, now=NOW)
-    assert p["domains_total"] == dict(listed=3, baseline=1, new_24h=1, new_7d=1, linked=1, resolved=0, top_asn=[], shared_hosts=[])
+    assert p["domains_total"] == dict(listed=3, baseline=1, new_24h=1, new_7d=1, linked=1, archived=0, resolved=0, top_asn=[], shared_hosts=[])
     assert [d["domain"] for d in p["domains"]] == ["fresh-drain.xyz", "no-scan.example"]       # newest first, baseline never listed
     d = p["domains"][0]
     assert set(d) == DOMAIN_KEYS and d["sources"] == ["scamsniffer", "metamask"] and d["first_seen"] == iso(NOW - 3600)

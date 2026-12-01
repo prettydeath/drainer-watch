@@ -480,8 +480,12 @@ def copy_app(dist: Path, site_dir: Path):
 
 
 def render_all(conn, template_path=TEMPLATE, site_dir=SITE_DIR, data_dir=DATA_DIR, now=None, web_dist=None):
+    now = now or now_ts()
     payload = build_payload(conn, now)
     site_dir.mkdir(parents=True, exist_ok=True)
+    idx = domains.write_index(conn, site_dir, now)           # full domain list for the search box (separate file, fetched on demand)
+    if idx and payload.get("domains_total") is not None:
+        payload["domains_total"]["index"] = idx
     write_if_changed(site_dir / "data.json", json.dumps(payload, ensure_ascii=False, indent=1))
     template_path = Path(template_path)
     if web_dist and (Path(web_dist) / "index.html").exists():

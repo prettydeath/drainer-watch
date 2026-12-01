@@ -9,6 +9,7 @@
   403 "not logged in", so links need the API key.
 * DNS (public DNS-over-HTTPS: Cloudflare, fallback Google): each new domain is resolved to its IPs (history kept), each IP gets
   ASN / AS name / country from Team Cymru's DNS service. The phishing site itself is never contacted.
+* Wayback Machine (wayback.py): resolved domains are captured at archive.org before the page disappears.
 All of it is best effort: run() never raises."""
 import ipaddress
 import json
@@ -17,6 +18,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
@@ -24,7 +26,8 @@ import requests
 from .constants import (ASN_RECHECK_SEC, DNS_ERROR_RETRY_SEC, DNS_MAX_TRIES, DNS_PER_RUN, DNS_RECENT_SEC, DNS_RECHECK_SEC,
                         DNS_TIME_BOX, DNS_WORKERS, DOH_URLS, DOMAIN_FEEDS, DOMAIN_FEED_MAX_BYTES, DOMAIN_FEED_REFRESH_SEC,
                         DOMAIN_FEED_RETRY_SEC, DOMAINS_TIME_BOX, MAX_DOMAINS_PUBLISHED, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES,
-                        URLSCAN_PACE_SEC, URLSCAN_PER_RUN, URLSCAN_TIME_BOX)
+                        URLSCAN_PACE_SEC, URLSCAN_PER_RUN, URLSCAN_TIME_BOX, WAYBACK_TIME_BOX)
+from . import wayback
 from .db import meta_get, meta_set
 from .util import env, iso, now_ts, redact
 
@@ -594,6 +597,13 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
     except Exception as e:  # noqa: BLE001
         conn.rollback()
         log.warning("urlscan pass failed: %s", redact(e))
+    try:
+        box = min(WAYBACK_TIME_BOX, t_end - _clock())
+        if box > 3:
+            out["wayback"] = wayback.wayback_pass(conn, now, wayback._clock() + box, env("IA_ACCESS_KEY"), env("IA_SECRET_KEY"))
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        log.warning("wayback pass failed: %s", redact(e))
     return out
 
 
@@ -607,7 +617,8 @@ def payload(conn, contracts, now):
                  baseline=one("SELECT COUNT(*) FROM domains WHERE listed=1 AND first_seen IS NULL"),
                  new_24h=one("SELECT COUNT(*) FROM domains WHERE first_seen>=?", d24),
                  new_7d=one("SELECT COUNT(*) FROM domains WHERE first_seen>=?", d7),
-                 linked=one("SELECT COUNT(DISTINCT domain) FROM domain_links"))
+                 linked=one("SELECT COUNT(DISTINCT domain) FROM domain_links"),
+                 archived=one("SELECT COUNT(*) FROM domain_archive WHERE status IN ('archived','exists')"))
     pub = {(c["chain"], c["address"]): c for c in contracts}
     tier = lambda k: {"T1": 0, "T2": 1, "T3": 2}.get(pub[k]["tier"], 9)       # noqa: E731
     cases = {}                                  # (chain, page address) -> [(case key, via)]
@@ -648,8 +659,10 @@ def payload(conn, contracts, now):
     for r in conn.execute(q + " ORDER BY d.first_seen DESC, d.domain LIMIT ?", (MAX_DOMAINS_PUBLISHED,)):
         rows.append(entry(r)[0])
     dns = dns_payload(conn, rows, now)
+    arch = wayback.archive_payload(conn, [e["domain"] for e in rows])
     for e in rows:
         e["dns"] = dns.get(e["domain"])
+        e["archive"] = arch.get(e["domain"])
         p = shared_platform(e["domain"])
         e["shared_host"] = bool(p)
         e["shared_platform"] = p
@@ -663,3 +676,39 @@ def payload(conn, contracts, now):
             if len(lst) < MAX_CASE_DOMAINS:
                 lst.append(dict(domain=e["domain"], first_seen=e["first_seen"], result_url=res))
     return rows, total, by_case
+
+
+# ---------- full list for the search box ----------
+INDEX_FILE = "domains-index.txt"
+
+
+def write_index(conn, site_dir, now):
+    """Write site/domains-index.txt: one line per listed domain, sorted, `domain<TAB>first_seen ISO or empty<TAB>sources`.
+    Rewritten only when the domains table changed (signature kept in meta) or the file is missing. The content has no
+    timestamp of its own, so an unchanged table gives a byte-identical file. Returns {file, count, generated_at} or None."""
+    sig = "|".join(str(x) for x in conn.execute(
+        "SELECT COUNT(*),COALESCE(MAX(last_seen),0),COALESCE(MAX(first_seen),0),COALESCE(SUM(sources),0),COALESCE(SUM(first_seen),0) "
+        "FROM domains WHERE listed=1").fetchone())
+    count = int(sig.split("|")[0])
+    path = Path(site_dir) / INDEX_FILE
+    if not count:
+        path.unlink(missing_ok=True)
+        return None
+    if meta_get(conn, "domains_index:sig") == sig and path.exists() and path.stat().st_size:
+        return dict(file=INDEX_FILE, count=count, generated_at=meta_get(conn, "domains_index:at") or iso(now))
+    names = {m: ",".join(BIT_NAME[b] for b in sorted(BIT_NAME) if m & b) for m in range(0, 1 << len(BIT_NAME))}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        buf = []
+        for d, src, fs in conn.execute("SELECT domain,sources,first_seen FROM domains WHERE listed=1 ORDER BY domain"):
+            buf.append(f"{d}\t{iso(fs) if fs else ''}\t{names.get(src) or ''}\n")
+            if len(buf) >= 50000:
+                f.write("".join(buf))
+                buf = []
+        f.write("".join(buf))
+    tmp.replace(path)
+    meta_set(conn, "domains_index:sig", sig)
+    meta_set(conn, "domains_index:at", iso(now))
+    conn.commit()
+    return dict(file=INDEX_FILE, count=count, generated_at=iso(now))

@@ -102,6 +102,8 @@ flowchart LR
 4. **Domains.** Public phishing blocklists are diffed every 6 hours; urlscan.io's latest scan of each new domain gives its
    hosting, and addresses on that page are matched against the ones already tracked. Each new domain is also resolved over public
    DNS-over-HTTPS (Cloudflare, Google as fallback) and every IP gets its ASN from Team Cymru; the phishing site itself is never contacted.
+   Domains that still resolve are also saved at the Wayback Machine (see below). The Domains tab has a search box over the published
+   rows and a button that searches the full list of listed domains (`domains-index.txt`, fetched only on request).
 5. **Publish.** `render` writes `data.json`; `pages.yml` builds the web app in `web/` and deploys it next to the data.
    The full database and the large CSVs go to the `data-latest` release.
 
@@ -129,6 +131,14 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
   that address appears on the page urlscan saw; many kits load it from a server, so links are sparse and a domain never changes a
   rating. IPs and ASNs come from public DNS and Team Cymru, with history; a Cloudflare address means the real host is hidden behind
   the proxy, and a domain on a free host (pages.dev, github.io, ...) resolves to the platform, not the operator. The people who run the phishing sites, and who they are, are out of scope. A deployer is never guessed.
+* Wayback capture: a listed domain whose DNS answer is `ok` is first looked up in the Wayback Machine's CDX index; if a capture since
+  its first listing exists it is recorded, otherwise archive.org is asked to capture `https://<domain>/` through Save Page Now.
+  Only the blocklisted domain name is sent, and only to web.archive.org. archive.org fetches the page; our runner still never
+  contacts the site. With the optional secrets `IA_ACCESS_KEY` and `IA_SECRET_KEY` (archive.org S3-style keys, sent to archive.org only)
+  the SPN2 API is used (up to 10 captures per run); without them the anonymous endpoint is used, at most 3 per run, and a 429 or
+  520-523 answer pauses the pass for an hour. A failed capture is retried after 6 hours, 3 tries at most. Snapshot addresses are
+  shown as text to copy, never as links: an archived drainer page replays its JavaScript in the visitor's browser and could still
+  ask to connect a wallet.
 
 ## Run it yourself
 

@@ -447,6 +447,9 @@ svg.gantt { display: block; font-size: 11px; }
 .dom-name { overflow-wrap: anywhere; }
 .domchip { display: block; text-align: left; padding: 1px 0; }
 .dnsip + .dnsip { margin-top: 3px; }
+.dom-search { margin-left: 0; width: 280px; }
+.dom-archive { overflow-wrap: anywhere; }
+.dom-index { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--rule); }
 @media (max-width: 400px) {
   .tabs { gap: 4px; }
   .tabl { font-size: 14.5px; padding: 5px 9px 6px; }

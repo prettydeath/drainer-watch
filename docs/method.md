@@ -63,6 +63,25 @@ a phishing site is never opened, fetched or executed by us.
   The phishing site itself is never contacted. Caveats: a Cloudflare address means the real host is hidden behind the proxy; a
   subdomain of a free host (pages.dev, workers.dev, github.io, ...) resolves to the platform, so it is marked "shared host" and left out of the
   top-ASN count. A domain that answers NXDOMAIN may simply be taken down already.
+* **Wayback capture** (evidence preservation, `wayback.py`). Candidates are listed non-baseline domains whose latest DNS answer is `ok`
+  (an NXDOMAIN name cannot be captured), newest first, not archived yet. For each one the CDX index
+  (`web.archive.org/cdx/search/cdx?url=<domain>&output=json&limit=-1&from=<first_seen date>`) is asked whether a capture since the first
+  listing exists; if so it is stored as `exists` and no capture is requested. Otherwise Save Page Now is asked to capture
+  `https://<domain>/`: with `IA_ACCESS_KEY` / `IA_SECRET_KEY` through SPN2 (`POST /save`, header `Authorization: LOW <access>:<secret>`,
+  `capture_outlinks=0`, `capture_screenshot=1`, `skip_first_archive=1`, `if_not_archived_within=7d`; the job is polled a few times,
+  a still-pending job is checked again on the next run), without keys through the anonymous `GET /save/<url>`, whose `Location` /
+  `Content-Location` header gives the snapshot time. Limits kept: SPN2 7 captures a minute for keyed and 3 a minute / 200 a day
+  for anonymous users, so a run makes at most 10 (keyed) or 3 (anonymous) save requests, paced; a 429 or 520-523 answer stops the pass and
+  starts a one-hour cool-down. A failed capture is retried after 6 hours, 3 tries at most. What is sent: the blocklisted domain URL,
+  to archive.org only (the keys never go anywhere else and are never logged). archive.org, not our runner, fetches the page.
+  A capture can fail or show an interstitial (the page may already be down, or cloaked); it is a best-effort preservation, not proof of content.
+  Snapshot addresses are published as text only, never as links: an archived drainer page replays its JavaScript when opened and could
+  still ask the visitor to connect a wallet.
+* **Search.** The Domains tab filters the published rows in the browser (domain, defanged domain or pasted URL, IP current or past, ASN,
+  AS name, page title, shared platform; `#domains?q=...` fills the box). The published rows are only the newest 300, so the full list of
+  listed domains is also written as `domains-index.txt` (one `domain<TAB>first_seen<TAB>sources` line per listed domain, sorted, about 15 MB,
+  gzip on the wire); the page downloads it only when the user asks, once per visit, and `domains_total.index` tells it the file exists.
+  The file is rewritten only when the domain table changed.
 * **Address search does not work keylessly.** Searching urlscan for a known drainer address returns nothing (the page-text and hash
   fields are plan-gated; 8 ScamSniffer addresses gave no hit), so there is no reverse lookup from an address to domains.
 

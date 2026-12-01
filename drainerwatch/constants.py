@@ -81,7 +81,15 @@ DOH_URLS = ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve"
 SHARED_HOSTS = ("pages.dev", "workers.dev", "vercel.app", "netlify.app", "github.io", "web.app", "firebaseapp.com", "glitch.me",
                 "onrender.com", "herokuapp.com", "gitbook.io", "webflow.io", "framer.app", "wixsite.com", "weebly.com",
                 "blogspot.com", "ipfs.io", "dweb.link")
-DOMAINS_TIME_BOX = 85             # whole domain step inside `finish` (feeds + DNS + urlscan)
+WAYBACK_PER_RUN = 10               # Save Page Now requests per run with IA keys (SPN2 allows 7 a minute)
+WAYBACK_PER_RUN_ANON = 3           # anonymous Save Page Now (3 a minute, 200 a day for everyone without a key)
+WAYBACK_TIME_BOX = 15              # seconds of archive.org traffic per run
+WAYBACK_PACE_SEC = 9.0             # between two keyed save requests (7 a minute)
+WAYBACK_PACE_ANON_SEC = 5.0
+WAYBACK_RETRY_SEC = 6 * 3600       # a failed capture is requested again after this
+WAYBACK_MAX_TRIES = 3
+WAYBACK_COOLDOWN_SEC = 3600        # no archive.org traffic after a 429 / 520-523
+DOMAINS_TIME_BOX = 105            # whole domain step inside `finish` (feeds + DNS + urlscan + wayback)
 MAX_DOMAINS_PUBLISHED = 300        # data.json `domains`
 ETHERSCAN_V2 = "https://api.etherscan.io/v2/api"
 COINGECKO = "https://api.coingecko.com/api/v3/simple/price"

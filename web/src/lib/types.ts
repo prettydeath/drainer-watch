@@ -196,15 +196,22 @@ export interface DomainScan {
 /** an IP a domain resolved to (public DNS-over-HTTPS) with its Team Cymru ASN; `past` = not in the latest answer */
 export interface DomainIp { ip: string; asn: string | null; asname: string | null; cc: string | null; first_seen: string; last_seen: string; past?: boolean }
 export interface DomainDns { status: 'ok' | 'nxdomain' | 'noanswer' | 'error'; resolved_at: string; cname: string | null; ips: DomainIp[] }
+/** Wayback Machine capture of a listed domain; the snapshot URL is shown as text, never as a link */
+export interface DomainArchive { status: 'archived' | 'exists' | 'pending' | 'error'; snapshot_ts: string; snapshot_url: string | null }
 export interface DomainRow {
   domain: string; sources: string[]; first_seen: string; urlscan: DomainScan | null; linked: DomainLink[]
   dns?: DomainDns | null
+  archive?: DomainArchive | null
   /** subdomain of a free hosting platform: its DNS answer is the platform's, not the operator's */
   shared_host?: boolean; shared_platform?: string | null
 }
 export interface DomainsTotal {
   listed: number; baseline: number; new_24h: number; new_7d: number; linked: number
   resolved?: number
+  /** domains with a Wayback capture of their own (all listed domains, not only the published rows) */
+  archived?: number
+  /** the full list of listed domains (static text file next to data.json); absent in older data.json */
+  index?: { file: string; count: number; generated_at: string }
   top_asn?: { asn: string; asname: string | null; cc: string | null; n: number }[]
   shared_hosts?: { platform: string; n: number }[]
 }
