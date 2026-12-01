@@ -16,7 +16,12 @@ export const asName = (name: string | null | undefined, cc: string | null | unde
   name ? (cc && name.endsWith(', ' + cc) ? name.slice(0, -(cc.length + 2)) : name) : null
 
 export const DOMAIN_CSV_HEAD = ['domain', 'first_seen', 'sources', 'ip', 'asn', 'asn_name', 'country', 'page_title', 'urlscan_result', 'linked_cases',
-  'dns_status', 'resolved_ips', 'past_ips', 'dns_asn', 'dns_asn_name', 'dns_cc', 'cname', 'wayback_snapshot']
+  'dns_status', 'resolved_ips', 'past_ips', 'dns_asn', 'dns_asn_name', 'dns_cc', 'cname', 'wayback_snapshot', 'found_by_us', 'cluster', 'alive']
+
+/** source bit of the kit pivot (backend pivot.py): not a blocklist */
+export const PIVOT_SOURCE = 'urlscan_pivot'
+/** found by us: reached through the kit pivot and in no blocklist */
+export const foundByUs = (r: { sources: string[] }) => r.sources.includes(PIVOT_SOURCE) && r.sources.every(s => s === PIVOT_SOURCE)
 
 /** raw domains (analysts feed them to blocklists); one row per listed domain */
 export function domainsCSV(rows: DomainRow[]): string {
@@ -28,12 +33,16 @@ export function domainsCSV(rows: DomainRow[]): string {
       urlscanHref(r.urlscan?.result_url), r.linked.map(l => l.chain + ':' + l.address).join('; '),
       r.dns?.status, cur.map(i => i.ip).join('; '), (r.dns?.ips || []).filter(i => i.past).map(i => i.ip).join('; '),
       uniq(cur.map(i => (i.asn && /^\d+$/.test(i.asn) ? 'AS' + i.asn : i.asn))), uniq(cur.map(i => i.asname)), uniq(cur.map(i => i.cc)), r.dns?.cname, r.archive?.snapshot_url,
+      foundByUs(r) ? 1 : 0, r.cluster, r.alive == null ? '' : r.alive ? 1 : 0,
     ].map(cell).join(',')
   })
   return [DOMAIN_CSV_HEAD.join(','), ...lines].join('\r\n') + '\r\n'
 }
 
-export const SOURCE_NAME: Record<string, string> = { scamsniffer: 'ScamSniffer', metamask: 'MetaMask' }
+export const SOURCE_NAME: Record<string, string> = { scamsniffer: 'ScamSniffer', metamask: 'MetaMask', urlscan_pivot: 'urlscan pivot' }
+
+/** a kit / projectId cluster id as typed: k_ or p_ + up to 10 hex */
+export const CLUSTER_RE = /^[kp]_[0-9a-f]{1,10}$/
 
 /** What a user typed or pasted -> the bare lower-case host: `https://Www.X[.]com/path?a=1` and `x(.)com` both become `x.com`. */
 export function normalizeQuery(q: string): string {
@@ -44,10 +53,13 @@ export function normalizeQuery(q: string): string {
 
 const num = (a: string | null | undefined) => (a || '').replace(/^as/i, '')
 
-/** Client-side search over the published rows: domain, IP (current or past), ASN, AS name, page title, shared platform. */
+/** Client-side search over the published rows: domain, IP (current or past), ASN, AS name, page title, shared platform,
+ *  cluster id (prefix), projectId. */
 export function matchesQuery(r: DomainRow, query: string): boolean {
   const raw = query.trim().toLowerCase().replace(/\[\.\]|\(\.\)/g, '.')
   if (!raw) return true
+  if (CLUSTER_RE.test(raw)) return !!r.cluster && r.cluster.startsWith(raw)
+  if (/^[0-9a-f]{32}$/.test(raw) && r.project_ids?.includes(raw)) return true
   const host = /\s/.test(raw) ? '' : normalizeQuery(query)           // a phrase is a page-title search, not a host
   if (host && r.domain.includes(host)) return true
   if (r.domain.includes(raw)) return true
@@ -65,13 +77,32 @@ export function matchesQuery(r: DomainRow, query: string): boolean {
   return false
 }
 
-export interface IndexHit { domain: string; first_seen: string; sources: string[] }
-/** Substring search of the domain column in domains-index.txt (`domain<TAB>first_seen<TAB>sources`, sorted). `total` counts every match. */
-export function searchIndex(text: string, needle: string, max = 100): { hits: IndexHit[]; total: number } {
-  const n = needle.toLowerCase()
+export interface IndexHit {
+  domain: string; first_seen: string; sources: string[]
+  /** the columns below are empty / null when the index file has the old three-column format */
+  listed: boolean | null; dns: string; ips: string[]; asn: string; archive: string; cluster: string; pivot: boolean
+}
+export const INDEX_COLUMNS_V1 = ['domain', 'first_seen', 'sources']
+const IP_RE = /^(?:[0-9]{1,3}(?:\.[0-9]{0,3}){1,3}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})$/
+/** an IPv4 / IPv6 address or a prefix of one (searched as typed: an IPv6 `::1` is not a port) */
+export const looksLikeIp = (q: string) => /[.:]/.test(q) && /\d/.test(q) && IP_RE.test(q)
+
+/** Search domains-index.txt (one sorted line per domain, tab-separated; `columns` from domains_total.index.columns, default
+ *  `domain, first_seen, sources`). A hit is a substring of the domain, or - with the newer columns - an IP substring of the
+ *  current IPs, the exact ASN (`13335` / `AS13335`) or a cluster id (prefix). `total` counts every matching line. */
+export function searchIndex(text: string, needle: string, max = 100, columns: string[] = INDEX_COLUMNS_V1): { hits: IndexHit[]; total: number } {
   const hits: IndexHit[] = []
   let total = 0
+  let n = needle.trim().toLowerCase()
   if (n.length < 1 || /[\t\n]/.test(n)) return { hits, total }
+  const col = (name: string) => columns.indexOf(name)
+  const ci = { first: col('first_seen'), src: col('sources'), listed: col('listed'), dns: col('dns'), ips: col('ips'), asn: col('asn'),
+    archive: col('archive'), cluster: col('cluster'), pivot: col('pivot') }
+  const asnQ = ci.asn >= 0 ? /^(?:as)?(\d{1,10})$/.exec(n) : null
+  const ipQ = ci.ips >= 0 && looksLikeIp(n)
+  const clusterQ = ci.cluster >= 0 && CLUSTER_RE.test(n)
+  if (asnQ) n = asnQ[1]                                        // the line holds the bare number
+  const get = (f: string[], i: number) => (i >= 0 ? f[i] || '' : '')
   let pos = 0
   for (;;) {
     const at = text.indexOf(n, pos)
@@ -80,11 +111,22 @@ export function searchIndex(text: string, needle: string, max = 100): { hits: In
     let end = text.indexOf('\n', at)
     if (end < 0) end = text.length
     const tab = text.indexOf('\t', start)
-    if (tab < 0 || at + n.length <= tab) {                    // inside the domain column, not in the date or the source names
+    const inDomain = (tab < 0 || at + n.length <= tab) && !asnQ && !clusterQ
+    let ok = inDomain || (asnQ && text.slice(start, tab < 0 ? end : tab).includes(n))
+    let f: string[] | null = null
+    if (!ok && (asnQ || ipQ || clusterQ)) {
+      f = text.slice(start, end).split('\t')
+      ok = (!!asnQ && get(f, ci.asn) === n) || (ipQ && get(f, ci.ips).split(',').some(ip => ip.includes(n))) ||
+        (clusterQ && get(f, ci.cluster).startsWith(n))
+    }
+    if (ok) {
       total++
       if (hits.length < max) {
-        const f = text.slice(start, end).split('\t')
-        hits.push({ domain: f[0], first_seen: f[1] || '', sources: (f[2] || '').split(',').filter(Boolean) })
+        f = f || text.slice(start, end).split('\t')
+        const listed = get(f, ci.listed)
+        hits.push({ domain: f[0], first_seen: get(f, ci.first), sources: get(f, ci.src).split(',').filter(Boolean),
+          listed: listed === '' ? null : listed === '1', dns: get(f, ci.dns), ips: get(f, ci.ips).split(',').filter(Boolean),
+          asn: get(f, ci.asn), archive: get(f, ci.archive), cluster: get(f, ci.cluster), pivot: get(f, ci.pivot) === '1' })
       }
     }
     pos = end + 1

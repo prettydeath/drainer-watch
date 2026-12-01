@@ -118,6 +118,31 @@ CREATE TABLE IF NOT EXISTS domain_archive (      -- Wayback Machine capture of a
     domain TEXT PRIMARY KEY, tries INTEGER NOT NULL DEFAULT 0, checked_at INTEGER NOT NULL, status TEXT NOT NULL, job_id TEXT,
     snapshot_ts TEXT, snapshot_url TEXT, note TEXT
 ) WITHOUT ROWID;
+-- kit pivot (pivot.py): files of known phishing pages -> urlscan hash search -> more domains; clusters by kit file / projectId
+CREATE TABLE IF NOT EXISTS scan_harvest (        -- one result-JSON read per urlscan scan; status ok|gone|error
+    uuid TEXT PRIMARY KEY, domain TEXT NOT NULL, harvested_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL,
+    resources INTEGER
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS scan_resources (      -- JS / HTML / wasm / JSON files a scanned page loaded (sha256 from urlscan)
+    uuid TEXT NOT NULL, domain TEXT NOT NULL, hash TEXT NOT NULL, url_host TEXT, same_origin INTEGER, size INTEGER, mime TEXT,
+    candidate INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (uuid, hash)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_sres_hash ON scan_resources(hash);
+CREATE INDEX IF NOT EXISTS ix_sres_domain ON scan_resources(domain);
+CREATE TABLE IF NOT EXISTS kit_hashes (          -- status pending|qualified|rejected|single; total = urlscan hits, listed = blocklisted result domains
+    hash TEXT PRIMARY KEY, status TEXT NOT NULL, total INTEGER, distinct_n INTEGER, listed INTEGER, aged INTEGER, reason TEXT,
+    searched_at INTEGER, tries INTEGER NOT NULL DEFAULT 0, first_domain TEXT, size INTEGER, mime TEXT, added_at INTEGER,
+    body_checked_at INTEGER, project_ids TEXT
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS domain_pivots (       -- how a domain was reached: via kit_hash (value = sha256) or project_id
+    domain TEXT NOT NULL, via TEXT NOT NULL, value TEXT NOT NULL, seed_domain TEXT, uuid TEXT, seen_at INTEGER,
+    PRIMARY KEY (domain, via, value)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_dpiv_value ON domain_pivots(value);
+CREATE TABLE IF NOT EXISTS domain_projectids (   -- WalletConnect / Reown projectId seen for a domain; source url|dom|kit_js
+    domain TEXT NOT NULL, project_id TEXT NOT NULL, source TEXT NOT NULL, seen_at INTEGER, PRIMARY KEY (domain, project_id, source)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_dpid_pid ON domain_projectids(project_id);
 CREATE TABLE IF NOT EXISTS alerted (chain TEXT NOT NULL, address TEXT NOT NULL, tier TEXT, sent_at INTEGER,
     PRIMARY KEY (chain, address));
 """

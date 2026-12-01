@@ -259,13 +259,14 @@ def cmd_render(a):
 
 
 def cmd_domains(a):
+    from . import pivot
     conn = connect(Path(a.db) if a.db else None)
     res = domains.run(conn, time_box=a.budget_sec, force=a.force, limit=a.limit or URLSCAN_PER_RUN, dns_limit=a.limit or DNS_PER_RUN)
     n = lambda q: conn.execute(q).fetchone()[0]      # noqa: E731
     arch = n("SELECT COUNT(*) FROM domain_archive WHERE status IN ('archived','exists')")
     print(f"domains: {res}; listed {n('SELECT COUNT(*) FROM domains WHERE listed=1')}, non-baseline "
           f"{n('SELECT COUNT(*) FROM domains WHERE first_seen IS NOT NULL')}, urlscan scans {n('SELECT COUNT(*) FROM domain_scans WHERE uuid IS NOT NULL')}, "
-          f"links {n('SELECT COUNT(*) FROM domain_links')}, archived {arch}")
+          f"links {n('SELECT COUNT(*) FROM domain_links')}, archived {arch}, pivot {pivot.stats(conn)}")
 
 
 def cmd_seeds(a):

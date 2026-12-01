@@ -76,7 +76,8 @@ describe('query helpers', () => {
     const r = searchIndex(INDEX_TEXT, 'drain')
     expect(r.total).toBe(3)
     expect(r.hits.map(h => h.domain)).toEqual(['aaa-drain.com', 'fresh-drain.xyz', 'old-drain.net'])
-    expect(r.hits[1]).toEqual({ domain: 'fresh-drain.xyz', first_seen: '2026-11-23T09:00:00Z', sources: ['scamsniffer', 'metamask'] })
+    expect(r.hits[1]).toEqual({ domain: 'fresh-drain.xyz', first_seen: '2026-11-23T09:00:00Z', sources: ['scamsniffer', 'metamask'],
+      listed: null, dns: '', ips: [], asn: '', archive: '', cluster: '', pivot: false })     // old three-column file: the rest is empty
     expect(r.hits[0].first_seen).toBe('')
     expect(searchIndex(INDEX_TEXT, 'metamask').total).toBe(0)           // source names are not domains
     expect(searchIndex(INDEX_TEXT, '2026').total).toBe(0)               // nor are dates
@@ -94,9 +95,9 @@ describe('query helpers', () => {
   })
   it('exports the snapshot address in a wayback_snapshot column', () => {
     const csv = domainsCSV(DOMS).split('\r\n')
-    expect(csv[0].endsWith(',cname,wayback_snapshot')).toBe(true)
-    expect(csv[1].endsWith(',' + SNAP)).toBe(true)
-    expect(csv[2].endsWith(',')).toBe(true)
+    expect(csv[0].endsWith(',cname,wayback_snapshot,found_by_us,cluster,alive')).toBe(true)
+    expect(csv[1].endsWith(',' + SNAP + ',0,,')).toBe(true)                 // older data.json: not found by us, no cluster, alive unknown
+    expect(csv[2].endsWith(',,0,,')).toBe(true)
   })
 })
 
@@ -161,14 +162,14 @@ describe('full domain list', () => {
     expect(sec.querySelector('[data-dom-index]')!.textContent).toContain('at least 3 characters')
     expect(screen.queryByRole('button', { name: /Search all/ })).toBeNull()
     type('drain')
-    const btn = await screen.findByRole('button', { name: 'Search all 4 listed domains' })
+    const btn = await screen.findByRole('button', { name: 'Search all 4 domains' })
     expect(f).not.toHaveBeenCalled()
     fireEvent.click(btn)
     await waitFor(() => expect(sec.querySelector('[data-index-results]')).toBeTruthy())
     expect(f).toHaveBeenCalledTimes(1)
     expect((f.mock.calls as unknown[][])[0][0]).toBe('domains-index.txt?v=2026-11-23T10%3A00%3A00Z')
     const res = sec.querySelector('[data-index-results]') as HTMLElement
-    expect(res.textContent).toContain('3 listed domains contain dr[.]ain'.replace('dr[.]ain', 'drain'))
+    expect(res.textContent).toContain('3 domains match dr[.]ain'.replace('dr[.]ain', 'drain'))
     expect([...res.querySelectorAll('[data-index-row]')].map(e => e.getAttribute('data-index-row'))).toEqual(['aaa-drain.com', 'fresh-drain.xyz', 'old-drain.net'])
     expect(res.textContent).toContain('already listed when we first read the blocklists')
     expect(res.textContent).toContain('ScamSniffer, MetaMask')

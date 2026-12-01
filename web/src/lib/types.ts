@@ -197,13 +197,26 @@ export interface DomainScan {
 export interface DomainIp { ip: string; asn: string | null; asname: string | null; cc: string | null; first_seen: string; last_seen: string; past?: boolean }
 export interface DomainDns { status: 'ok' | 'nxdomain' | 'noanswer' | 'error'; resolved_at: string; cname: string | null; ips: DomainIp[] }
 /** Wayback Machine capture of a listed domain; the snapshot URL is shown as text, never as a link */
-export interface DomainArchive { status: 'archived' | 'exists' | 'pending' | 'error'; snapshot_ts: string; snapshot_url: string | null }
+/** `blocked`: the site refused archive.org (cloaking); tried once more after a day */
+export interface DomainArchive { status: 'archived' | 'exists' | 'pending' | 'error' | 'blocked'; snapshot_ts: string; snapshot_url: string | null }
+/** how we reached a domain: the same kit file (sha256, shortened) or WalletConnect projectId as a seed domain */
+export interface DomainPivot { via: 'kit_hash' | 'project_id'; value_short: string; seed_domain: string | null }
+/** domains joined by a shared kit file or projectId (backend pivot.py) */
+export interface DomainCluster {
+  id: string; domains: number; listed: number; discovered: number; hashes: number; project_ids: string[]; sample: string[]; last_seen: string
+}
 export interface DomainRow {
   domain: string; sources: string[]; first_seen: string; urlscan: DomainScan | null; linked: DomainLink[]
   dns?: DomainDns | null
   archive?: DomainArchive | null
   /** subdomain of a free hosting platform: its DNS answer is the platform's, not the operator's */
   shared_host?: boolean; shared_platform?: string | null
+  /** latest DNS answer was ok; absent in older data.json */
+  alive?: boolean
+  /** set when the kit pivot reached this domain (source `urlscan_pivot` alone = found by us, in no blocklist) */
+  pivot?: DomainPivot | null
+  cluster?: string | null
+  project_ids?: string[]
 }
 export interface DomainsTotal {
   listed: number; baseline: number; new_24h: number; new_7d: number; linked: number
@@ -211,7 +224,16 @@ export interface DomainsTotal {
   /** domains with a Wayback capture of their own (all listed domains, not only the published rows) */
   archived?: number
   /** the full list of listed domains (static text file next to data.json); absent in older data.json */
-  index?: { file: string; count: number; generated_at: string }
+  /** every domain row (listed, delisted, found by us) as a static text file next to data.json; absent in older data.json.
+   *  `columns` names the tab-separated columns; without it the file has three: domain, first_seen, sources */
+  index?: { file: string; count: number; generated_at: string; columns?: string[] }
+  /** found by us via the kit pivot and in no blocklist */
+  discovered?: number
+  /** listed domains whose latest DNS answer is ok */
+  alive?: number
+  /** domains whose site refused the Wayback Machine */
+  archive_blocked?: number
+  clusters?: DomainCluster[]
   top_asn?: { asn: string; asname: string | null; cc: string | null; n: number }[]
   shared_hosts?: { platform: string; n: number }[]
 }

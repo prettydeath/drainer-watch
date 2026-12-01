@@ -3,13 +3,17 @@
 * Feeds (ScamSniffer, MetaMask eth-phishing-detect): downloaded at most once per DOMAIN_FEED_REFRESH_SEC per feed with
   ETag / If-Modified-Since. The first read of a feed is the baseline (first_seen NULL); a domain that appears in a later
   diff gets a real first_seen, so "new" means "new in the blocklists", not "newly registered".
-* urlscan.io (keyless search, optional URLSCAN_API_KEY): the newest unchecked domains get their latest public scan (IP, ASN,
-  country, title). The DOM text of that scan is read as text only (size-capped) and every EVM / TRON address on it is
+* urlscan.io (keyless search, optional URLSCAN_API_KEY): the newest unchecked domains that are alive (latest DNS answer ok)
+  get their latest public scan (IP, ASN, country, title); domains found by the kit pivot already have their scan and only get
+  their DOM text read, before any search. With the key, searches stop while urlscan's remaining daily search quota is below
+  URLSCAN_SEARCH_RESERVE (kept for the kit pivot). The DOM text of that scan is read as text only (size-capped) and every EVM / TRON address on it is
   matched against addresses already in our data; only those matches are stored. Keyless, urlscan answers /dom/ with
   403 "not logged in", so links need the API key.
 * DNS (public DNS-over-HTTPS: Cloudflare, fallback Google): each new domain is resolved to its IPs (history kept), each IP gets
   ASN / AS name / country from Team Cymru's DNS service. The phishing site itself is never contacted.
 * Wayback Machine (wayback.py): resolved domains are captured at archive.org before the page disappears.
+* Kit pivot (pivot.py, API key only): the kit files of scanned pages are searched on urlscan by sha256; a file shared by
+  blocklisted domains adds the other domains that served it (source `urlscan_pivot`, not a feed) and clusters them.
 All of it is best effort: run() never raises."""
 import ipaddress
 import json
@@ -25,8 +29,11 @@ import requests
 
 from .constants import (ASN_RECHECK_SEC, DNS_ERROR_RETRY_SEC, DNS_MAX_TRIES, DNS_PER_RUN, DNS_RECENT_SEC, DNS_RECHECK_SEC,
                         DNS_TIME_BOX, DNS_WORKERS, DOH_URLS, DOMAIN_FEEDS, DOMAIN_FEED_MAX_BYTES, DOMAIN_FEED_REFRESH_SEC,
-                        DOMAIN_FEED_RETRY_SEC, DOMAINS_TIME_BOX, MAX_DOMAINS_PUBLISHED, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES,
-                        URLSCAN_PACE_SEC, URLSCAN_PER_RUN, URLSCAN_TIME_BOX, WAYBACK_TIME_BOX)
+                        DOMAIN_FEED_RETRY_SEC, DOMAIN_PIVOT_SOURCE, DOMAINS_TIME_BOX, MAX_CLUSTERS_PUBLISHED, MAX_DISCOVERED_PUBLISHED,
+                        MAX_DOMAINS_PUBLISHED,
+                        PIVOT_TIME_BOX, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES, URLSCAN_PACE_SEC, URLSCAN_PER_RUN,
+                        URLSCAN_QUOTA_CACHE_SEC, URLSCAN_SEARCH_RESERVE, URLSCAN_TIME_BOX,
+                        WAYBACK_TIME_BOX)
 from . import wayback
 from .db import meta_get, meta_set
 from .util import env, iso, now_ts, redact
@@ -40,10 +47,17 @@ RECHECK_SEC = 24 * 3600         # a domain with no scan yet is looked up once mo
 DOM_RETRY_SEC = 24 * 3600       # keyless /dom/ is denied: ask again after this
 URLSCAN = "https://urlscan.io"
 HOST_RE = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)+")
+SHA_RE = re.compile(r"[0-9a-f]{64}")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 EVM_RE = re.compile(r"(?<![0-9A-Za-z])0x[0-9a-fA-F]{40}(?![0-9A-Za-z])")
 TRON_RE = re.compile(r"(?<![0-9A-Za-z])T[1-9A-HJ-NP-Za-km-z]{33}(?![0-9A-Za-z])")
-BIT_NAME = {bit: name for name, (bit, _) in DOMAIN_FEEDS.items()}
+FEED_MASK = sum(bit for bit, _ in DOMAIN_FEEDS.values())     # sources bits that come from a blocklist feed
+PIVOT_BIT = DOMAIN_PIVOT_SOURCE[1]                            # kit pivot: not a feed, never touched by the feed diff
+assert not PIVOT_BIT & FEED_MASK
+BIT_NAME = {**{bit: name for name, (bit, _) in DOMAIN_FEEDS.items()}, PIVOT_BIT: DOMAIN_PIVOT_SOURCE[0]}
+# WalletConnect / Reown projectId: a clustering signal only (most kits fake the modal without one)
+PID_URL_RE = re.compile(r"[?&]projectId=([0-9a-f]{32})(?![0-9a-zA-Z])")
+PID_TEXT_RE = re.compile(r"""projectId["']?\s*[:=]\s*["']([0-9a-f]{32})["']""")
 
 _clock = time.monotonic         # tests replace these two
 _sleep = time.sleep
@@ -158,6 +172,18 @@ def refresh_feeds(conn, now=None, force=False):
 
 
 # ---------- urlscan ----------
+def extract_project_ids(text, url=False):
+    """Sorted WalletConnect projectIds in a request URL (`projectId=<32 hex>`) or in page / script text."""
+    return sorted(set((PID_URL_RE if url else PID_TEXT_RE).findall(text or "")))
+
+
+def store_project_ids(conn, domain, pids, source, now):
+    for p in pids:
+        conn.execute("INSERT INTO domain_projectids(domain,project_id,source,seen_at) VALUES(?,?,?,?) "
+                     "ON CONFLICT(domain,project_id,source) DO UPDATE SET seen_at=excluded.seen_at", (domain, p, source, now))
+    return len(pids)
+
+
 def extract_addresses(text):
     """(evm lower-case set, tron set) of the addresses in a DOM text. TRON candidates must pass the base58 checksum."""
     from .tron import is_tron_addr
@@ -236,6 +262,45 @@ class _Urlscan:
             return None
         return body.decode("utf-8", "replace") if st == 200 else None
 
+    # ---- kit pivot (pivot.py); every call below needs the API key ----
+    def quotas(self):
+        """{action: {limit, used, remaining, ...}} of the day (GET /user/quotas/, counts against no quota), or None."""
+        st, body = self._get(f"{URLSCAN}/user/quotas/", max_bytes=262144)
+        if st != 200:
+            return None
+        lim = json.loads(body).get("limits") or {}
+        return {k: v["day"] for k, v in lim.items() if isinstance(v, dict) and isinstance(v.get("day"), dict)}
+
+    def result(self, uuid, max_bytes):
+        """(HTTP status, result dict or None) of a scan."""
+        if not UUID_RE.fullmatch(uuid or ""):
+            return 400, None
+        st, body = self._get(f"{URLSCAN}/api/v1/result/{uuid}/", max_bytes=max_bytes)
+        if st != 200:
+            return st, None
+        try:
+            return st, json.loads(body)
+        except ValueError:                          # cut at max_bytes, or broken
+            return 413, None
+
+    def search_hash(self, sha, size, max_bytes):
+        """(total hits, [result dicts]) of `hash:<sha256>`, newest first, one page."""
+        if not SHA_RE.fullmatch(sha or ""):
+            raise ValueError("bad hash")
+        st, body = self._get(f"{URLSCAN}/api/v1/search/", params={"q": f"hash:{sha}", "size": size}, max_bytes=max_bytes)
+        if st != 200:
+            raise RuntimeError(f"hash search HTTP {st}")
+        j = json.loads(body)
+        res = [r for r in (j.get("results") or []) if isinstance(r, dict)]
+        return int(j.get("total") or len(res)), res
+
+    def response_text(self, sha, max_bytes):
+        """Stored body of a file as text (size-capped; never executed, never written to disk), or None."""
+        if not SHA_RE.fullmatch(sha or ""):
+            return None
+        st, body = self._get(f"{URLSCAN}/responses/{sha}/", max_bytes=max_bytes)
+        return body.decode("utf-8", "replace") if st == 200 else None
+
 
 def parse_result(res):
     task, page = res.get("task") or {}, res.get("page") or {}
@@ -254,11 +319,54 @@ def parse_result(res):
 
 
 def pick(conn, limit, now):
-    """Newest non-baseline domains without a scan lookup; then one recheck of the ones urlscan did not know yet."""
+    """Domains worth a urlscan search: listed, non-baseline, alive (latest DNS answer ok; most blocklist domains are dead by the
+    time we see them and a search of a dead one rarely pays off), without a lookup yet; then one recheck of the alive ones
+    urlscan did not know yet. Newest first. Domains found by the kit pivot already have their scan and are never searched."""
     return [r[0] for r in conn.execute(
-        "SELECT d.domain FROM domains d LEFT JOIN domain_scans s ON s.domain=d.domain WHERE d.first_seen IS NOT NULL AND d.listed=1 "
+        "SELECT d.domain FROM domains d JOIN domain_dns n ON n.domain=d.domain AND n.status='ok' LEFT JOIN domain_scans s ON s.domain=d.domain "
+        "WHERE d.first_seen IS NOT NULL AND d.listed=1 "
         "AND (s.domain IS NULL OR (s.uuid IS NULL AND s.tries<2 AND s.checked_at<?)) ORDER BY d.first_seen DESC, d.domain LIMIT ?",
         (now - RECHECK_SEC, limit))]
+
+
+def quota(conn, us, now):
+    """urlscan's remaining daily quotas {search, retrieve} for the key, cached in meta for URLSCAN_QUOTA_CACHE_SEC (the
+    cache is lowered by every search we make), or None when unknown. GET /user/quotas/ counts against no quota."""
+    try:
+        c = json.loads(meta_get(conn, "urlscan:quota", "") or "{}")
+    except ValueError:
+        c = {}
+    if c and now - int(c.get("at", 0)) < URLSCAN_QUOTA_CACHE_SEC:
+        return c
+    try:
+        q = us.quotas()
+    except _Stop:
+        raise
+    except Exception as e:  # noqa: BLE001 - unknown: our own caps still hold
+        log.info("urlscan quotas: %s", redact(e).replace(us.key, "***") if us.key else redact(e))
+        return None
+    if q is None:
+        return None
+    c = dict(at=now, search=int((q.get("search") or {}).get("remaining") or 0), retrieve=int((q.get("retrieve") or {}).get("remaining") or 0))
+    meta_set(conn, "urlscan:quota", json.dumps(c))
+    return c
+
+
+def quota_spent(conn, kind, n=1):
+    """Lower the cached remaining quota after `n` calls of `kind` (search | retrieve)."""
+    try:
+        c = json.loads(meta_get(conn, "urlscan:quota", "") or "{}")
+    except ValueError:
+        return
+    if c:
+        c[kind] = max(0, int(c.get(kind, 0)) - n)
+        meta_set(conn, "urlscan:quota", json.dumps(c))
+
+
+def pick_dom(conn, limit):
+    """Scans stored by the kit pivot (tries=0: uuid known from a hash search, DOM text not read yet), newest first."""
+    return conn.execute("SELECT domain,uuid,scanned_at,ip,asn,asnname,country,title,url FROM domain_scans WHERE tries=0 AND "
+                        "uuid IS NOT NULL ORDER BY scanned_at DESC, domain LIMIT ?", (limit,)).fetchall()
 
 
 def store_scan(conn, domain, now, scan, text, known):
@@ -273,6 +381,7 @@ def store_scan(conn, domain, now, scan, text, known):
                 conn.execute("INSERT OR IGNORE INTO domain_links(domain,chain,address,role) VALUES(?,?,?,?)", (domain, chain, a, role))
                 n += 1
         other = len(page) - len(hits)
+        store_project_ids(conn, domain, extract_project_ids(text), "dom", now)
     prev = conn.execute("SELECT tries FROM domain_scans WHERE domain=?", (domain,)).fetchone()
     s = scan or {}
     conn.execute("INSERT OR REPLACE INTO domain_scans(domain,checked_at,tries,uuid,scanned_at,ip,asn,asnname,country,title,url,other_addrs) "
@@ -283,18 +392,52 @@ def store_scan(conn, domain, now, scan, text, known):
 
 
 def urlscan_pass(conn, now, deadline, limit=URLSCAN_PER_RUN, key=None):
-    """Look up the newest unchecked domains. Returns counts; stops quietly on 429 / the time box / repeated errors."""
+    """First the DOM text of the scans the kit pivot found (no search needed), then searches for the newest alive unchecked
+    domains. With the key the searches stop while urlscan's remaining daily search quota is below URLSCAN_SEARCH_RESERVE (kept
+    for the kit pivot). Returns counts; stops quietly on 429 / the time box / repeated errors."""
     st = dict(checked=0, found=0, dom=0, links=0, errors=0, stopped=None)
-    todo = pick(conn, limit, now)
-    if not todo:
+    dom_todo = pick_dom(conn, limit) if key else []
+    todo = pick(conn, max(0, limit - len(dom_todo)), now)
+    if not todo and not dom_todo:
         return st
     us = _Urlscan(deadline, key)
     if not key and now - int(meta_get(conn, "urlscan:dom_denied", "0") or 0) < DOM_RETRY_SEC:
         us.dom_denied = True                       # keyless /dom/ was refused recently: do not ask on every run
     known = known_addresses(conn)
-    for d in todo:
+    for r in dom_todo:
+        try:                                        # scan known from a kit pivot search: no search, only its DOM text
+            text = us.dom_text(r["uuid"])
+            if text is not None:
+                st["dom"] += 1
+            st["links"] += store_scan(conn, r["domain"], now, dict(r), text, known)
+            conn.commit()
+            st["checked"] += 1
+        except _Stop as e:
+            st["stopped"] = str(e)
+            break
+        except Exception as e:  # noqa: BLE001
+            conn.rollback()
+            st["errors"] += 1
+            log.info("urlscan dom %s: %s", r["domain"], redact(e))
+            if st["errors"] >= 3:
+                st["stopped"] = "repeated errors"
+                break
+    if todo and key and not st["stopped"]:
+        try:
+            q = quota(conn, us, now)
+        except _Stop as e:
+            q, st["stopped"] = None, str(e)
+        if q is not None:
+            st["search_left"] = q["search"]
+            room = max(0, q["search"] - URLSCAN_SEARCH_RESERVE)
+            if room < len(todo):
+                todo = todo[:room]
+                st["note"] = "urlscan daily search quota kept for the kit pivot"
+    for d in (todo if not st["stopped"] else ()):
         try:
             scan = us.search(d)
+            if key:
+                quota_spent(conn, "search")
             text = us.dom_text(scan["uuid"]) if scan else None
             if scan and text is not None:
                 st["dom"] += 1
@@ -429,14 +572,15 @@ def lookup_asname(doh, asn):
 
 
 def pick_dns(conn, limit, now):
-    """Listed non-baseline domains never resolved (newest first); then failed ones after an hour (3 tries at most) and the
-    last week's domains whose answer is older than a day."""
+    """Listed non-baseline domains due for a resolve: never resolved, failed ones after an hour (3 tries at most), the last
+    week's domains whose answer is older than a day. Domains we discovered (kit pivot, in no feed) first, then feed domains;
+    never-resolved before rechecks, newest first."""
     return [r[0] for r in conn.execute(
         "SELECT d.domain FROM domains d LEFT JOIN domain_dns n ON n.domain=d.domain WHERE d.listed=1 AND d.first_seen IS NOT NULL AND "
         "(n.domain IS NULL OR (n.status='error' AND n.tries<? AND n.resolved_at<?) OR "
         "(n.status!='error' AND d.first_seen>=? AND n.resolved_at<?)) "
-        "ORDER BY (n.domain IS NOT NULL), d.first_seen DESC, d.domain LIMIT ?",
-        (DNS_MAX_TRIES, now - DNS_ERROR_RETRY_SEC, now - DNS_RECENT_SEC, now - DNS_RECHECK_SEC, limit))]
+        "ORDER BY (d.sources & ?)!=0, (n.domain IS NOT NULL), d.first_seen DESC, d.domain LIMIT ?",
+        (DNS_MAX_TRIES, now - DNS_ERROR_RETRY_SEC, now - DNS_RECENT_SEC, now - DNS_RECHECK_SEC, FEED_MASK, limit))]
 
 
 def store_dns(conn, domain, now, res):
@@ -575,7 +719,7 @@ def shared_hosts(conn, since):
 
 
 def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PER_RUN, dns_limit=DNS_PER_RUN):
-    """Feeds, then DNS, then urlscan, inside `time_box` seconds. Never raises."""
+    """Feeds, then DNS, urlscan, kit pivot and Wayback, inside `time_box` seconds. Never raises."""
     now = now or now_ts()
     t_end = _clock() + time_box
     out = {}
@@ -597,6 +741,14 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
     except Exception as e:  # noqa: BLE001
         conn.rollback()
         log.warning("urlscan pass failed: %s", redact(e))
+    try:
+        from . import pivot                         # lazy: pivot imports this module
+        box = min(PIVOT_TIME_BOX, t_end - _clock())
+        if box > 3:
+            out["pivot"] = pivot.pivot_pass(conn, now, _clock() + box, env("URLSCAN_API_KEY"))
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        log.warning("pivot pass failed: %s", redact(e))
     try:
         box = min(WAYBACK_TIME_BOX, t_end - _clock())
         if box > 3:
@@ -654,19 +806,37 @@ def payload(conn, contracts, now):
         return dict(domain=r["domain"], sources=[BIT_NAME[b] for b in sorted(BIT_NAME) if r["sources"] & b],
                     first_seen=iso(r["first_seen"]) or "", urlscan=us, linked=lk[:MAX_LINKED_SHOWN]), lk, res
 
+    from . import pivot                             # lazy: pivot imports this module
+    member, clusters = pivot.clusters(conn)
     q = ("SELECT d.domain,d.sources,d.first_seen,s.uuid,s.scanned_at,s.ip,s.asn,s.asnname,s.country,s.title,s.url "
          "FROM domains d LEFT JOIN domain_scans s ON s.domain=d.domain WHERE d.listed=1 AND d.first_seen IS NOT NULL")
-    for r in conn.execute(q + " ORDER BY d.first_seen DESC, d.domain LIMIT ?", (MAX_DOMAINS_PUBLISHED,)):
+    # order: domains we discovered (kit pivot, in no feed) first, then feed domains; newest first in each. Discovered rows have
+    # reserved room (MAX_DISCOVERED_PUBLISHED) and are never cut off by feed rows. No age limit on them: a discovered domain's
+    # first_seen is its oldest urlscan scan, often days before we found it.
+    for r in conn.execute(q + " AND (d.sources & ?)=0 ORDER BY d.first_seen DESC, d.domain LIMIT ?",
+                          (FEED_MASK, MAX_DISCOVERED_PUBLISHED)):
+        rows.append(entry(r)[0])
+    for r in conn.execute(q + " AND (d.sources & ?)!=0 ORDER BY d.first_seen DESC, d.domain LIMIT ?",
+                          (FEED_MASK, max(0, MAX_DOMAINS_PUBLISHED - len(rows)))):
         rows.append(entry(r)[0])
     dns = dns_payload(conn, rows, now)
     arch = wayback.archive_payload(conn, [e["domain"] for e in rows])
+    piv, pids = pivot.row_fields(conn, [e["domain"] for e in rows])
     for e in rows:
         e["dns"] = dns.get(e["domain"])
+        e["alive"] = bool(e["dns"] and e["dns"]["status"] == "ok")
         e["archive"] = arch.get(e["domain"])
         p = shared_platform(e["domain"])
         e["shared_host"] = bool(p)
         e["shared_platform"] = p
+        e["pivot"] = piv.get(e["domain"])
+        e["cluster"] = member.get(e["domain"])
+        e["project_ids"] = pids.get(e["domain"], [])
     total["resolved"] = sum(1 for e in rows if e["dns"] and e["dns"]["status"] == "ok")
+    total["alive"] = one("SELECT COUNT(*) FROM domains d JOIN domain_dns n ON n.domain=d.domain AND n.status='ok' WHERE d.listed=1")
+    total["discovered"] = one("SELECT COUNT(*) FROM domains WHERE listed=1 AND (sources & ?)=0", FEED_MASK)
+    total["archive_blocked"] = one("SELECT COUNT(*) FROM domain_archive WHERE status='blocked'")
+    total["clusters"] = clusters[:MAX_CLUSTERS_PUBLISHED]
     total["top_asn"] = top_asn(conn, d7)
     total["shared_hosts"] = shared_hosts(conn, d7)
     for r in conn.execute(q + " AND d.domain IN (SELECT domain FROM domain_links) ORDER BY d.first_seen DESC, d.domain"):
@@ -680,29 +850,67 @@ def payload(conn, contracts, now):
 
 # ---------- full list for the search box ----------
 INDEX_FILE = "domains-index.txt"
+# one line per domain row (every row is kept: listed, delisted, baseline, found by us), sorted by domain, tab-separated, no
+# header. Column order is fixed; new columns are only ever appended, so a parser that reads the first three keeps working:
+#   domain, first_seen (ISO or empty = baseline), sources (comma-joined names), listed (1|0), dns (ok|nx|noanswer|error|empty),
+#   ips (current IPs, comma-joined, max 4), asn (ASN digits of the first current IP), archive (Wayback snapshot yyyymmddhhmmss,
+#   `blocked`, or empty), cluster (kit / projectId cluster id or empty), pivot (1 = found by us via the kit pivot, else empty)
+INDEX_COLUMNS = ("domain", "first_seen", "sources", "listed", "dns", "ips", "asn", "archive", "cluster", "pivot")
+INDEX_MAX_IPS = 4
+DNS_CODE = {"ok": "ok", "nxdomain": "nx", "noanswer": "noanswer", "error": "error"}
+
+
+def _index_sig(conn):
+    one = lambda q: "|".join(str(x) for x in conn.execute(q).fetchone())       # noqa: E731
+    return ";".join((
+        one("SELECT COUNT(*),COALESCE(MAX(last_seen),0),COALESCE(MAX(first_seen),0),COALESCE(SUM(sources),0),"
+            "COALESCE(SUM(first_seen),0),COALESCE(SUM(listed),0) FROM domains"),
+        one("SELECT COUNT(*),COALESCE(MAX(resolved_at),0) FROM domain_dns"),
+        one("SELECT COUNT(*),COALESCE(MAX(last_seen),0) FROM domain_ips"),
+        one("SELECT COUNT(*),COALESCE(MAX(checked_at),0) FROM ip_asn"),
+        one("SELECT COUNT(*),COALESCE(MAX(checked_at),0) FROM domain_archive"),
+        one("SELECT COUNT(*),COALESCE(MAX(seen_at),0) FROM domain_pivots"),
+        one("SELECT COUNT(*),COALESCE(MAX(searched_at),0) FROM kit_hashes"),
+        one("SELECT COUNT(*),COALESCE(MAX(seen_at),0) FROM domain_projectids")))
 
 
 def write_index(conn, site_dir, now):
-    """Write site/domains-index.txt: one line per listed domain, sorted, `domain<TAB>first_seen ISO or empty<TAB>sources`.
-    Rewritten only when the domains table changed (signature kept in meta) or the file is missing. The content has no
-    timestamp of its own, so an unchanged table gives a byte-identical file. Returns {file, count, generated_at} or None."""
-    sig = "|".join(str(x) for x in conn.execute(
-        "SELECT COUNT(*),COALESCE(MAX(last_seen),0),COALESCE(MAX(first_seen),0),COALESCE(SUM(sources),0),COALESCE(SUM(first_seen),0) "
-        "FROM domains WHERE listed=1").fetchone())
-    count = int(sig.split("|")[0])
+    """Write site/domains-index.txt (INDEX_COLUMNS, see above) for every domain row. Rewritten only when one of the domain
+    tables changed (signature kept in meta) or the file is missing. The content has no timestamp of its own, so unchanged
+    tables give a byte-identical file. Returns {file, count, generated_at, columns} or None."""
+    from . import pivot                             # lazy: pivot imports this module
+    sig = _index_sig(conn)
+    count = conn.execute("SELECT COUNT(*) FROM domains").fetchone()[0]
     path = Path(site_dir) / INDEX_FILE
     if not count:
         path.unlink(missing_ok=True)
         return None
+    info = dict(file=INDEX_FILE, count=count, columns=list(INDEX_COLUMNS))
     if meta_get(conn, "domains_index:sig") == sig and path.exists() and path.stat().st_size:
-        return dict(file=INDEX_FILE, count=count, generated_at=meta_get(conn, "domains_index:at") or iso(now))
+        return dict(info, generated_at=meta_get(conn, "domains_index:at") or iso(now))
     names = {m: ",".join(BIT_NAME[b] for b in sorted(BIT_NAME) if m & b) for m in range(0, 1 << len(BIT_NAME))}
+    dns = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT domain,status,resolved_at FROM domain_dns")}
+    ips = {}
+    for r in conn.execute("SELECT i.domain,i.ip,a.asn FROM domain_ips i JOIN domain_dns n ON n.domain=i.domain AND n.status='ok' AND "
+                          "i.last_seen=n.resolved_at LEFT JOIN ip_asn a ON a.ip=i.ip ORDER BY i.domain, i.first_seen, i.ip"):
+        ips.setdefault(r[0], []).append((r[1], r[2]))
+    arch = {}
+    for r in conn.execute("SELECT domain,status,snapshot_ts FROM domain_archive"):
+        if r[1] in ("archived", "exists") and r[2]:
+            arch[r[0]] = r[2]
+        elif r[1] == "blocked":
+            arch[r[0]] = "blocked"
+    member, _ = pivot.clusters(conn)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         buf = []
-        for d, src, fs in conn.execute("SELECT domain,sources,first_seen FROM domains WHERE listed=1 ORDER BY domain"):
-            buf.append(f"{d}\t{iso(fs) if fs else ''}\t{names.get(src) or ''}\n")
+        for d, src, fs, listed in conn.execute("SELECT domain,sources,first_seen,listed FROM domains ORDER BY domain"):
+            ip = ips.get(d, [])
+            buf.append("\t".join((d, iso(fs) if fs else "", names.get(src) or "", "1" if listed else "0",
+                                  DNS_CODE.get((dns.get(d) or ("",))[0], ""), ",".join(x[0] for x in ip[:INDEX_MAX_IPS]),
+                                  next((x[1] for x in ip if x[1]), "") or "", arch.get(d, ""), member.get(d, ""),
+                                  "1" if src & PIVOT_BIT else "")) + "\n")
             if len(buf) >= 50000:
                 f.write("".join(buf))
                 buf = []
@@ -711,4 +919,4 @@ def write_index(conn, site_dir, now):
     meta_set(conn, "domains_index:sig", sig)
     meta_set(conn, "domains_index:at", iso(now))
     conn.commit()
-    return dict(file=INDEX_FILE, count=count, generated_at=iso(now))
+    return dict(info, generated_at=iso(now))

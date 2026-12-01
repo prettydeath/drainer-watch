@@ -99,11 +99,12 @@ flowchart LR
    bytecode against known kits. A rule that fires stores its transaction.
 3. **Rate.** The code classifier and the rating policy turn the evidence into Confirmed, Likely, Suspicious or address
    poisoning.
-4. **Domains.** Public phishing blocklists are diffed every 6 hours; urlscan.io's latest scan of each new domain gives its
-   hosting, and addresses on that page are matched against the ones already tracked. Each new domain is also resolved over public
-   DNS-over-HTTPS (Cloudflare, Google as fallback) and every IP gets its ASN from Team Cymru; the phishing site itself is never contacted.
-   Domains that still resolve are also saved at the Wayback Machine (see below). The Domains tab has a search box over the published
-   rows and a button that searches the full list of listed domains (`domains-index.txt`, fetched only on request).
+4. **Domains.** Public phishing blocklists are diffed every 6 hours. With a urlscan.io key, the kit files of known phishing pages
+   are searched on urlscan by their hash, and other sites serving the same kit are added as "found by us" (see below). Domains are
+   resolved over public DNS-over-HTTPS (Cloudflare, Google as fallback) with ASNs from Team Cymru; urlscan's latest scan gives the
+   hosting, and addresses on that page are matched against the ones already tracked. Live domains are saved at the Wayback Machine,
+   ours first. The phishing sites themselves are never contacted. The Domains tab has a search box over the published rows and a
+   button that searches every domain we keep (`domains-index.txt`, fetched only on request) by name, IP, ASN or cluster.
 5. **Publish.** `render` writes `data.json`; `pages.yml` builds the web app in `web/` and deploys it next to the data.
    The full database and the large CSVs go to the `data-latest` release.
 
@@ -131,14 +132,20 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
   that address appears on the page urlscan saw; many kits load it from a server, so links are sparse and a domain never changes a
   rating. IPs and ASNs come from public DNS and Team Cymru, with history; a Cloudflare address means the real host is hidden behind
   the proxy, and a domain on a free host (pages.dev, github.io, ...) resolves to the platform, not the operator. The people who run the phishing sites, and who they are, are out of scope. A deployer is never guessed.
-* Wayback capture: a listed domain whose DNS answer is `ok` is first looked up in the Wayback Machine's CDX index; if a capture since
-  its first listing exists it is recorded, otherwise archive.org is asked to capture `https://<domain>/` through Save Page Now.
-  Only the blocklisted domain name is sent, and only to web.archive.org. archive.org fetches the page; our runner still never
-  contacts the site. With the optional secrets `IA_ACCESS_KEY` and `IA_SECRET_KEY` (archive.org S3-style keys, sent to archive.org only)
-  the SPN2 API is used (up to 10 captures per run); without them the anonymous endpoint is used, at most 3 per run, and a 429 or
-  520-523 answer pauses the pass for an hour. A failed capture is retried after 6 hours, 3 tries at most. Snapshot addresses are
+* Kit pivot ("found by us"): a file of at least 4 KB that a known phishing page loaded (not from a public CDN) is searched on
+  urlscan by sha256. It counts as a kit only with at most 3000 hits, at least 2 blocklisted sites and at least 0.2 of its sites
+  blocklisted; then the other sites that served it are added, except sites whose registered domain is over a year old. Only
+  urlscan.io is asked. Domains sharing a kit file or a WalletConnect projectId are grouped into clusters. A found domain is a lead,
+  not a verdict, and never changes a rating.
+* Priority: domains we found are resolved, read on urlscan and archived before feed domains. Feed domains are searched on urlscan only
+  while they resolve, and archived only when they resolved in the last day and were listed in the last 3 days (most are dead by then).
+* Wayback capture: `https://<domain>/` is sent to Save Page Now, to web.archive.org only; archive.org fetches the page, our runner never
+  does. With the optional secrets `IA_ACCESS_KEY` and `IA_SECRET_KEY` the SPN2 API is used (6 paced submits per run, jobs checked on the
+  next run); without them the anonymous endpoint, 3 per run. A 429 or 520-523 answer pauses the pass for an hour; a failed capture is
+  retried after 6 hours, 3 tries at most; a site that blocks archive.org is tried once more after a day. Snapshot addresses are
   shown as text to copy, never as links: an archived drainer page replays its JavaScript in the visitor's browser and could still
   ask to connect a wallet.
+* No domain is ever deleted: delisted domains keep their history and stay searchable in the full list.
 
 ## Run it yourself
 
@@ -175,6 +182,8 @@ cd web && npm ci && npm run build                            # build the dashboa
 
 All optional:
 
+* `URLSCAN_API_KEY`: urlscan.io key (the free plan is enough), sent to urlscan.io only: page text for address links and the kit
+  pivot. Without it domains get keyless scan lookups only.
 * `ETH_RPC_URL`, `BSC_RPC_URL`, `BASE_RPC_URL`: RPC endpoints (default publicnode). A faster endpoint helps Base and
   BNB Chain keep up with their block rate.
 * `TRONGRID_API_KEYS`: comma list, sent only to TronGrid in rotation; without keys the scanner uses

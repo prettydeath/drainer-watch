@@ -65,9 +65,11 @@ DOMAIN_FEED_REFRESH_SEC = 6 * 3600
 DOMAIN_FEED_RETRY_SEC = 3600       # after a failed download
 DOMAIN_FEED_MAX_BYTES = 80 * 2 ** 20
 URLSCAN_PER_RUN = 15               # domains looked up per run (newest unchecked first)
-URLSCAN_TIME_BOX = 25              # seconds of urlscan.io traffic per run
+URLSCAN_TIME_BOX = 25              # seconds of urlscan.io traffic per run (searches + DOM text)
 URLSCAN_PACE_SEC = 1.0
 URLSCAN_DOM_MAX_BYTES = 2 * 2 ** 20
+URLSCAN_SEARCH_RESERVE = 300       # with the key: the urlscan pass leaves this much of the daily search quota to the kit pivot
+URLSCAN_QUOTA_CACHE_SEC = 600      # GET /user/quotas/ answer reused for this long (lowered locally by every search)
 DNS_PER_RUN = 80                   # domains resolved per run (never-resolved newest first, then rechecks)
 DNS_TIME_BOX = 15                  # seconds of DNS-over-HTTPS traffic per run (resolve + ASN)
 DNS_WORKERS = 8
@@ -81,16 +83,59 @@ DOH_URLS = ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve"
 SHARED_HOSTS = ("pages.dev", "workers.dev", "vercel.app", "netlify.app", "github.io", "web.app", "firebaseapp.com", "glitch.me",
                 "onrender.com", "herokuapp.com", "gitbook.io", "webflow.io", "framer.app", "wixsite.com", "weebly.com",
                 "blogspot.com", "ipfs.io", "dweb.link")
-WAYBACK_PER_RUN = 10               # Save Page Now requests per run with IA keys (SPN2 allows 7 a minute)
+WAYBACK_PER_RUN = 6                # SPN2 submits per run with IA keys (7 captures a minute; jobs are not awaited, see wayback.py)
 WAYBACK_PER_RUN_ANON = 3           # anonymous Save Page Now (3 a minute, 200 a day for everyone without a key)
-WAYBACK_TIME_BOX = 15              # seconds of archive.org traffic per run
+WAYBACK_TIME_BOX = 55              # seconds of archive.org traffic per run (status polls + 6 paced submits)
 WAYBACK_PACE_SEC = 9.0             # between two keyed save requests (7 a minute)
 WAYBACK_PACE_ANON_SEC = 5.0
 WAYBACK_RETRY_SEC = 6 * 3600       # a failed capture is requested again after this
 WAYBACK_MAX_TRIES = 3
+WAYBACK_BLOCKED_RETRY_SEC = 24 * 3600   # "target server blocks access" (cloaking): one more try after this, then never
+WAYBACK_FEED_MAX_AGE_SEC = 3 * 24 * 3600   # feed domains older than this without a capture are skipped (mostly dead)
+WAYBACK_DNS_FRESH_SEC = 24 * 3600   # a feed domain is captured only when its DNS answer is ok and this fresh
+WAYBACK_CDX_MIN_AGE_SEC = 24 * 3600   # no CDX pre-check for domains younger than this (no useful prior capture yet)
+WAYBACK_SCAN_FRESH_SEC = 24 * 3600   # a domain we discovered that does not resolve is still tried once if urlscan saw it this recently
+WAYBACK_MAX_PENDING = 10           # no new submit while this many SPN2 jobs of the last 10 minutes are unresolved
 WAYBACK_COOLDOWN_SEC = 3600        # no archive.org traffic after a 429 / 520-523
-DOMAINS_TIME_BOX = 105            # whole domain step inside `finish` (feeds + DNS + urlscan + wayback)
+# kit pivot (pivot.py, URLSCAN_API_KEY only): kit files of known phishing pages -> urlscan hash search -> more domains.
+# Not a feed: its bit is never touched by the feed diff. urlscan quotas of a free key (GET /user/quotas/, 2026-12-01):
+# search 1000/day, 1000/h, 120/min; retrieve (result JSON, /dom/, /responses/) 10000/day, 5000/h, 120/min.
+# The existing urlscan pass already uses ~1 search per new domain (~620 new domains/day measured) + rechecks, so the
+# pivot gets a small, day-smoothed share of the search quota and stops while urlscan reports little left for the day.
+DOMAIN_PIVOT_SOURCE = ("urlscan_pivot", 4)     # (name, bit in domains.sources)
+PIVOT_TIME_BOX = 20                # seconds of urlscan.io traffic per run for the pivot pass (smoke: 2 searches + 3 results ~ 15 s)
+PIVOT_HARVEST_PER_RUN = 3          # result JSONs per run (retrieve quota: 3 x 180 runs = 540/day)
+PIVOT_SEARCHES_PER_RUN = 2         # hash searches per run (first searches before 24 h re-searches)
+PIVOT_SEARCHES_PER_DAY = 150       # own cap, spread over the UTC day (at most cap * (elapsed + 1 h) / 24 h so far)
+PIVOT_BODIES_PER_RUN = 2           # /responses/<sha256>/ kit-file bodies read for a WalletConnect projectId
+PIVOT_SEARCH_DAY_RESERVE = 50      # no pivot search while urlscan's remaining daily search quota is below this (manual use)
+PIVOT_RETRIEVE_DAY_RESERVE = 3000  # no harvest / body read while the remaining daily retrieve quota is below this
+PIVOT_SEARCH_SIZE = 1000           # results of a first hash search (one page; ~1.8 MB at 1000)
+PIVOT_RESEARCH_SIZE = 200          # results of a re-search (newest first: new domains come first)
+PIVOT_SEARCH_MAX_BYTES = 8 * 2 ** 20
+PIVOT_RESULT_MAX_BYTES = 8 * 2 ** 20   # one result JSON (seen: 110-270 KB)
+PIVOT_BODY_MAX_BYTES = 2 * 2 ** 20     # a kit file body, read as text, never executed or written to disk
+PIVOT_MIN_SIZE = 4096              # smaller files are mostly generic (546-byte Next.js runtime, loaders, stubs)
+PIVOT_HASHES_PER_SCAN = 3          # candidate files kept per scan: the largest JS / wasm first, then the HTML document
+PIVOT_MAX_TOTAL = 3000             # a file urlscan saw more often is a library / framework file (cap.js wasm: 10000+)
+PIVOT_MIN_LISTED = 2               # distinct blocklisted domains among the results of a kit file
+PIVOT_MIN_LISTED_SHARE = 0.2       # ... and at least this share of its distinct result domains (kits seen: 0.32-1.0; cap.js wasm 0.13)
+PIVOT_MAX_APEX_AGE_DAYS = 365      # a result domain whose registered domain is older is never added (legit / hacked site)
+PIVOT_MAX_NEW_PER_HASH = 1000      # discovered domains added from one search (data.json publishes MAX_DISCOVERED_PUBLISHED)
+PIVOT_RESEARCH_SEC = 24 * 3600     # a qualified kit file is searched again after this (new domains with the same kit)
+PIVOT_SINGLE_RETRY_SEC = 3 * 24 * 3600   # a file seen on fewer than 2 domains is searched once more after this
+PIVOT_CDN_HOSTS = (                # library / CDN / analytics / wallet-SDK hosts: their files are never kit files
+    "jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "googleapis.com", "gstatic.com", "google.com", "google-analytics.com",
+    "googletagmanager.com", "doubleclick.net", "cloudflareinsights.com", "cloudflare.com", "challenges.cloudflare.com",
+    "jquery.com", "bootstrapcdn.com", "fontawesome.com", "esm.sh", "skypack.dev", "polyfill.io", "walletconnect.com",
+    "walletconnect.org", "reown.com", "web3modal.org", "web3modal.com", "coinbase.com", "metamask.io", "infura.io",
+    "alchemy.com", "sentry.io", "sentry-cdn.com", "hotjar.com", "segment.com", "segment.io", "intercomcdn.com",
+    "mixpanel.com", "facebook.net", "yandex.ru", "tawk.to", "jivosite.com", "hcaptcha.com", "recaptcha.net",
+    "urlscan.io", "web.archive.org")
+DOMAINS_TIME_BOX = 150            # whole domain step inside `finish` (feeds + DNS + urlscan + pivot + wayback)
 MAX_DOMAINS_PUBLISHED = 300        # data.json `domains`
+MAX_DISCOVERED_PUBLISHED = 150     # room reserved in `domains` for the last week's domains found by us (listed first)
+MAX_CLUSTERS_PUBLISHED = 20
 ETHERSCAN_V2 = "https://api.etherscan.io/v2/api"
 COINGECKO = "https://api.coingecko.com/api/v3/simple/price"
 

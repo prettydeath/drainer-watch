@@ -39,7 +39,10 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
   `.../MetaMask/eth-phishing-detect/main/src/config.json` (`blacklist`, ~120k), each at most once per 6 h (ETag /
   If-Modified-Since kept in `meta`), plus keyless `urlscan.io/api/v1/search/?q=page.domain:<d>&size=1`
   (30 searches/min per IP; scans of the last 30 days). `URLSCAN_API_KEY` (optional, header `API-Key`, sent to urlscan.io
-  only) is needed for the DOM text (`/dom/<uuid>/`): keyless it answers 403 "not logged in".
+  only) is needed for the DOM text (`/dom/<uuid>/`): keyless it answers 403 "not logged in". With the key also the kit pivot
+  (pivot.py): `/api/v1/result/<uuid>/` (files a page loaded, sha256), `/api/v1/search/?q=hash:<sha256>`, `/responses/<sha256>/`
+  (file body, text only) and `/user/quotas/` (free key: search 1000/day, retrieve 10000/day, 120/min each; the quota call counts
+  against none).
   DNS: DoH JSON `https://cloudflare-dns.com/dns-query?name=<d>&type=A|AAAA` (`accept: application/dns-json`), fallback
   `https://dns.google/resolve`; ASN via Team Cymru over the same DoH: `<reversed ip>.origin.asn.cymru.com` (v6: `origin6`, nibbles) TXT
   and `AS<n>.asn.cymru.com` TXT. The phishing site is never contacted.
@@ -252,26 +255,57 @@ approvals(chain,owner,spender,token,tx,block,ts)  -- rolling 7 d, pruned
 tokens(chain,address,symbol,decimals) · codes(chain,address,code_hash,size,skeleton,selectors JSON)
 tron_contracts(address,is_contract,size,kit,puller,origin,name,selectors,checked_at,abi JSON) · tron_fund(funder,recipient,amount,tx,ts,block)
 seeds(address,chain NULL,label,source,added) · meta(k,v)
-domains(domain PK,sources bitmask 1=scamsniffer 2=metamask,first_seen NULL|epoch,last_seen,listed 0/1) WITHOUT ROWID
+domains(domain PK,sources bitmask 1=scamsniffer 2=metamask 4=urlscan_pivot,first_seen NULL|epoch,last_seen,listed 0/1) WITHOUT ROWID
+  -- never deleted: a domain that leaves a feed keeps its row (listed=0) and all child rows. Bit 4 (kit pivot) is not a feed: the feed
+  -- diff never sets or clears it, and a row with it stays listed
   -- first_seen NULL = already listed when that feed was first read (baseline); a real first_seen = first time the domain
   -- appeared in a later diff of any feed (never "registered at"); last_seen = last change (new, re-listed, delisted)
 domain_scans(domain PK,checked_at,tries,uuid NULL,scanned_at,ip,asn,asnname,country,title,url,other_addrs NULL)
   -- latest public urlscan scan; uuid NULL = urlscan had none (looked up twice at most); other_addrs = addresses on the
-  -- page that are not ours, NULL when the DOM text was not available
+  -- page that are not ours, NULL when the DOM text was not available. tries=0: scan stored by the kit pivot, only its DOM is read
+  -- (before any search). Searched: listed non-baseline domains whose domain_dns.status='ok' (newest first, one recheck of an
+  -- alive not-found one after 24 h); with the key no search while /user/quotas/ search remaining < URLSCAN_SEARCH_RESERVE 300
+  -- (cached URLSCAN_QUOTA_CACHE_SEC 600 s in meta urlscan:quota, lowered by every search)
 domain_dns(domain PK,resolved_at,tries,status ok|nxdomain|noanswer|error,cname) WITHOUT ROWID
-  -- latest DoH resolve; due: never resolved (newest first), first_seen < 7 d and resolved_at > 24 h old, error after 1 h (3 tries max)
+  -- latest DoH resolve; due: never resolved, first_seen < 7 d and resolved_at > 24 h old, error after 1 h (3 tries max);
+  -- order: pivot-only domains first, then feed domains; never-resolved before rechecks; newest first
 domain_ips(domain,ip,first_seen,last_seen, PRIMARY KEY(domain,ip))   -- history; current = last_seen equals domain_dns.resolved_at
 ip_asn(ip PK,asn NULL,prefix,cc,asname,checked_at) · asn_names(asn PK,name,cc,checked_at)   -- Team Cymru, re-checked after 7 d
-domain_archive(domain PK,tries,checked_at,status archived|pending|error|exists,job_id,snapshot_ts 'YYYYMMDDhhmmss',snapshot_url,note) WITHOUT ROWID
-  -- Wayback Machine capture (wayback.py): listed non-baseline domains whose domain_dns.status = 'ok', newest first_seen first. Order per
-  -- candidate: CDX (`/cdx/search/cdx?url=<domain>&output=json&limit=-1&from=<first_seen yyyymmdd>`): a capture exists -> 'exists', no request;
-  -- else Save Page Now: with IA_ACCESS_KEY + IA_SECRET_KEY SPN2 (POST /save url=https://<domain>/ capture_outlinks=0 capture_screenshot=1
-  -- skip_first_archive=1 if_not_archived_within=7d, header `Authorization: LOW <access>:<secret>`, Accept: application/json -> {job_id};
-  -- GET /save/status/<job_id>: success -> 'archived' (timestamp, original_url), pending -> 'pending' (checked again next run), error -> 'error');
-  -- without keys GET /save/https://<domain>/ (no redirect followed; snapshot time from Location / Content-Location). 'error' is retried after
-  -- WAYBACK_RETRY_SEC 6 h, WAYBACK_MAX_TRIES 3 (tries counts capture requests). Per run: WAYBACK_PER_RUN 10 keyed / WAYBACK_PER_RUN_ANON 3,
-  -- WAYBACK_TIME_BOX 15 s, pacing 9 s keyed / 5 s anonymous; 429, 520-523, 401/403 stop the pass and set meta wayback:cooldown_until = now + WAYBACK_COOLDOWN_SEC 1 h.
-  -- Keys: sent only to web.archive.org, never logged or stored. run() result gains out['wayback'] = {checked, existing, saved, pending, errors, stopped}.
+domain_archive(domain PK,tries,checked_at,status archived|pending|error|exists|blocked,job_id,snapshot_ts 'YYYYMMDDhhmmss',snapshot_url,note) WITHOUT ROWID
+  -- Wayback Machine capture (wayback.py). Candidates, in order: pivot-only domains (newest first) whose domain_dns.status='ok', or - once
+  -- (tries=0) - not ok but domain_scans.scanned_at within WAYBACK_SCAN_FRESH_SEC 24 h; then feed domains with domain_dns.status='ok',
+  -- resolved_at within WAYBACK_DNS_FRESH_SEC 24 h and first_seen within WAYBACK_FEED_MAX_AGE_SEC 3 d (newest first).
+  -- Keyed (IA_ACCESS_KEY + IA_SECRET_KEY): no CDX; SPN2 POST /save url=https://<domain>/ capture_outlinks=0 capture_screenshot=1
+  -- skip_first_archive=1 if_not_archived_within=7d, header `Authorization: LOW <access>:<secret>` -> {job_id} stored as 'pending', not
+  -- awaited; the next run asks GET /save/status/<job_id> once per pending job: success -> 'archived', error -> 'error' or 'blocked'.
+  -- WAYBACK_PER_RUN 6 submits paced WAYBACK_PACE_SEC 9 s; none while WAYBACK_MAX_PENDING 10 jobs of the last 10 min are pending;
+  -- error:user-session-limit / "too many" / "concurrent" ends the submits of the run (nothing recorded).
+  -- Anonymous: CDX first for domains older than WAYBACK_CDX_MIN_AGE_SEC 24 h (a capture since first_seen -> 'exists'), then
+  -- GET /save/https://<domain>/ (no redirect followed; snapshot time from Location / Content-Location), WAYBACK_PER_RUN_ANON 3, paced 5 s.
+  -- 'error' retried after WAYBACK_RETRY_SEC 6 h, WAYBACK_MAX_TRIES 3. 'blocked' ("The target server blocks access", error:blocked*,
+  -- error:forbidden, error:no-access): one retry after WAYBACK_BLOCKED_RETRY_SEC 24 h, a second block ends the tries. 429, 520-523,
+  -- 401/403 stop the pass and set meta wayback:cooldown_until = now + 1 h. WAYBACK_TIME_BOX 55 s. Keys: sent only to web.archive.org,
+  -- never logged. run() result out['wayback'] = {checked, existing, saved, pending, submitted, errors, blocked, stopped}.
+-- kit pivot (pivot.py, URLSCAN_API_KEY only; only urlscan.io is called)
+scan_harvest(uuid PK,domain,harvested_at,tries,status ok|gone|error,resources)   -- one result-JSON read per scan uuid
+scan_resources(uuid,domain,hash sha256,url_host,same_origin,size,mime,candidate 0/1, PRIMARY KEY(uuid,hash))
+  -- JS / HTML / wasm / JSON files of the page; candidate = at most PIVOT_HASHES_PER_SCAN 3 per scan: JS / HTML / wasm >= PIVOT_MIN_SIZE
+  -- 4096 bytes, host not in PIVOT_CDN_HOSTS (libraries, CDNs, analytics, wallet SDKs, urlscan), path not /cdn-cgi/; largest JS first
+kit_hashes(hash PK,status pending|qualified|rejected|single,total,distinct_n,listed,aged,reason common|few listed,searched_at,tries,
+           first_domain,size,mime,added_at,body_checked_at,project_ids)
+  -- GET /api/v1/search/?q=hash:<sha256>&size=1000 (re-search size 200). qualified: total <= PIVOT_MAX_TOTAL 3000 and listed >=
+  -- PIVOT_MIN_LISTED 2 and listed / distinct >= PIVOT_MIN_LISTED_SHARE 0.2 (listed = result domains with a feed bit and listed=1);
+  -- single: fewer than 2 distinct domains (searched once more after 3 d); rejected: never searched again; qualified: again after 24 h
+domain_pivots(domain,via kit_hash|project_id,value,seed_domain,uuid,seen_at, PRIMARY KEY(domain,via,value))
+  -- evidence. A result domain of a qualified file not in `domains` is inserted with bit 4, listed=1, first_seen = its oldest scan
+  -- time in the results, its newest scan into domain_scans with tries=0; at most PIVOT_MAX_NEW_PER_HASH 1000 per search; never when
+  -- page.apexDomainAgeDays > PIVOT_MAX_APEX_AGE_DAYS 365 (shared-host subdomains exempt); a delisted row is not re-listed
+domain_projectids(domain,project_id 32 hex,source url|dom|kit_js,seen_at, PRIMARY KEY(domain,project_id,source))
+  -- WalletConnect projectId from request URLs (projectId=), DOM text and kit-file bodies (/responses/<sha256>/, text, 2 MB cap)
+  -- Budget: PIVOT_SEARCHES_PER_RUN 2, PIVOT_SEARCHES_PER_DAY 150 spread over the UTC day, PIVOT_HARVEST_PER_RUN 3, PIVOT_BODIES_PER_RUN 2,
+  -- PIVOT_TIME_BOX 20 s; no search while urlscan search remaining < PIVOT_SEARCH_DAY_RESERVE 50, no retrieve while < 3000.
+  -- run() result out['pivot'] = {harvested, resources, hashes_searched, qualified, rejected, single, discovered, evidence,
+  -- project_ids, bodies, errors, stopped, quota?}
 domain_links(domain,chain,address,role contract|payout|deployer, PRIMARY KEY(domain,chain,address))
   -- only addresses on the scanned page that already exist as a flagged contract, or as a payout wallet / deployer of a
   -- Confirmed / Likely drainer (service sweeps and poisoning excluded)
@@ -281,7 +315,7 @@ domain_links(domain,chain,address,role contract|payout|deployer, PRIMARY KEY(dom
 `drainerwatch run [--chains eth,bsc,base,tron] [--max-blocks N] [--budget-sec S] [--env-file F]` (scan + detect + render)
 `drainerwatch loop --interval 60` (for a Linux box) · `drainerwatch render` · `drainerwatch seeds`
 `drainerwatch domains [--db F] [--budget-sec S] [--limit N] [--force]` (domain feeds + urlscan; `finish` runs the same step inside its own
-sub-budget DOMAINS_TIME_BOX = 105 s (DNS pass: DNS_PER_RUN 80 domains, DNS_TIME_BOX 15 s, 8 worker threads; sqlite writes on the main thread), never longer than the budget left minus 20 s; failures are logged, never raised)
+sub-budget DOMAINS_TIME_BOX = 150 s (feeds, DNS, urlscan 25 s, kit pivot 20 s, Wayback 55 s; DNS pass: DNS_PER_RUN 80 domains, DNS_TIME_BOX 15 s, 8 worker threads; sqlite writes on the main thread), never longer than the budget left minus 20 s; failures are logged, never raised)
 `drainerwatch backtest --chain eth --from-block A --to-block B` (no cursor change)
 Alerts (alerts.py): Telegram if `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` set, on new Confirmed / Likely only; else no-op.
 
@@ -310,10 +344,21 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
                "shared_host": false, "shared_platform": null,    // true + "pages.dev" for subdomains of free hosts (SHARED_HOSTS)
                "linked": [{"chain": "eth", "address": "0x… (the case)", "tier": "T1", "via": "contract|payout|deployer",
                            "page_address": "0x… (only when via != contract)"}],
-               "archive": {"status": "archived|exists|pending|error", "snapshot_ts": "…Z or empty", "snapshot_url": "https://web.archive.org/web/<ts>/https://<domain>/ or null"}}],   // null = not attempted; the URL is shown as text, never a link
+               "archive": {"status": "archived|exists|pending|error|blocked", "snapshot_ts": "…Z or empty", "snapshot_url": "https://web.archive.org/web/<ts>/https://<domain>/ or null"},   // null = not attempted; the URL is shown as text, never a link
+               "alive": true,                                    // latest DNS answer ok
+               "pivot": {"via": "kit_hash|project_id", "value_short": "12 hex", "seed_domain": "…"},   // null when the kit pivot never reached it
+               "cluster": "k_0123456789 | p_0123456789 | null", "project_ids": ["32 hex"]}],
+               // order: pivot-only domains first (up to MAX_DISCOVERED_PUBLISHED 150, newest first), then feed domains newest first,
+               // MAX_DOMAINS_PUBLISHED 300 rows in all
   "domains_total": {"listed": 0, "baseline": 0, "new_24h": 0, "new_7d": 0, "linked": 0, "resolved": 0,
                     "archived": 0,                                        // domains with a Wayback capture of their own (status archived|exists), all listed domains
-                    "index": {"file": "domains-index.txt", "count": 0, "generated_at": "…Z"},   // absent in older data.json or when nothing is listed
+                    "index": {"file": "domains-index.txt", "count": 0, "generated_at": "…Z",
+                              "columns": ["domain", "first_seen", "sources", "listed", "dns", "ips", "asn", "archive", "cluster", "pivot"]},
+                    // every domain row (listed, delisted, found by us), sorted, tab-separated, no header; dns ok|nx|noanswer|error|empty,
+                    // ips = current, comma-joined, max 4; asn digits; archive yyyymmddhhmmss|blocked|empty; pivot 1|empty.
+                    // Columns are only appended; without `columns` the file has the first three. Absent when there is no domain.
+                    "discovered": 0, "alive": 0, "archive_blocked": 0,
+                    "clusters": [{"id": "k_…", "domains": 0, "listed": 0, "discovered": 0, "hashes": 0, "project_ids": [], "sample": ["…"], "last_seen": "…Z"}],   // top 20
                     "top_asn": [{"asn": "AS13335", "asname": "…", "cc": "US", "n": 0}],     // top 8 by distinct 7-day domains, shared hosts excluded
                     "shared_hosts": [{"platform": "pages.dev", "n": 0}]},
   "contracts": [{"chain": "eth", "address": "0x…", "tier": "T1", "score": 90, "source": "detector|scamsniffer|local",

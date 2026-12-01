@@ -450,9 +450,23 @@ html[lang="uk"] .wl-drainers th { white-space: normal; }
 .dom-name .mono { white-space: normal; overflow-wrap: anywhere; min-width: 0; }   /* long domains break instead of widening the mobile card */
 .domchip { display: block; text-align: left; padding: 1px 0; }
 .dnsip + .dnsip { margin-top: 3px; }
-.dom-search { margin-left: 0; width: 280px; }
+.dom-search { margin-left: 0; width: 330px; max-width: 100%; }
 .dom-archive { overflow-wrap: anywhere; }
 .dom-index { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--rule); }
+/* found by us (kit pivot), dead rows, clusters */
+.dom-pivot { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; overflow-wrap: anywhere; white-space: normal; max-width: 44ch; }
+#domains .ledger.rank td.who { max-width: 340px; }   /* the pivot line wraps instead of widening the table */
+.badge-ours { display: inline-block; border: 1px solid var(--foreground); border-radius: 999px; padding: 0 7px; font-size: 12px; line-height: 1.5; color: var(--foreground); white-space: nowrap; cursor: help; }
+.dom-pivot-how { min-width: 0; }
+.dom-cl { display: block; text-align: left; padding: 1px 0; }
+/* dimmed but readable: dead rows use the muted text colour (the same contrast as every .sub line) instead of opacity,
+   which took small grey text below 4.5:1 in the light theme */
+tr.dom-dead td, tr.dom-dead td .mono, tr.dom-dead td .num { color: var(--muted-foreground); }
+tr.dom-dead .badge-ours { color: var(--muted-foreground); border-color: var(--muted-foreground); }
+.dom-clusters { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.dom-cl-h { font-size: 17px; margin: 0 0 2px; }
+.dom-pid { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; overflow-wrap: anywhere; }
+.dom-pid .mono, .dom-sample { overflow-wrap: anywhere; white-space: normal; min-width: 0; }
 @media (max-width: 400px) {
   .tabs { gap: 4px; }
   .tabl { font-size: 14.5px; padding: 5px 9px 6px; }

@@ -16,11 +16,26 @@ import { parseRoute, type Tab } from '@/lib/analytics'
 import type { DataJson } from '@/lib/types'
 import { TIERS, TIER_NAME, TIER_ORDER } from '@/lib/vocab'
 
-const Kits = lazy(() => import('@/components/Kits'))
-const Analytics = lazy(() => import('@/components/Analytics'))
-const DrainerDomains = lazy(() => import('@/components/Domains').then(m => ({ default: m.DrainerDomains })))
-const CaseSpread = lazy(() => import('@/components/CaseSpread'))
-const WalletSpread = lazy(() => import('@/components/WalletSpread'))
+/** After a deploy the old chunk names are gone; a page loaded before it fails to import them. Reload once to get the
+ *  new index.html (at most once a minute, so a real outage shows the error instead of looping). */
+function chunk<T>(load: () => Promise<T>): () => Promise<T> {
+  return () => load().catch(e => {
+    const msg = String((e as Error)?.message || e)
+    let tried = false
+    try { tried = Date.now() - Number(sessionStorage.getItem('dw-chunk-reload') || 0) < 60_000 } catch { /* storage blocked */ }
+    if (/dynamically imported module|Importing a module script failed|error loading dynamically/i.test(msg) && !tried) {
+      try { sessionStorage.setItem('dw-chunk-reload', String(Date.now())) } catch { /* storage blocked */ }
+      location.reload()
+      return new Promise<T>(() => {})
+    }
+    throw e
+  })
+}
+const Kits = lazy(chunk(() => import('@/components/Kits')))
+const Analytics = lazy(chunk(() => import('@/components/Analytics')))
+const DrainerDomains = lazy(chunk(() => import('@/components/Domains').then(m => ({ default: m.DrainerDomains }))))
+const CaseSpread = lazy(chunk(() => import('@/components/CaseSpread')))
+const WalletSpread = lazy(chunk(() => import('@/components/WalletSpread')))
 
 type Load = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ready'; data: DataJson }
 

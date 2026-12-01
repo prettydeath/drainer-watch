@@ -7,7 +7,8 @@ import pytest
 import requests
 
 from drainerwatch import domains, render, wayback
-from drainerwatch.constants import WAYBACK_COOLDOWN_SEC, WAYBACK_MAX_TRIES, WAYBACK_PER_RUN, WAYBACK_PER_RUN_ANON, WAYBACK_RETRY_SEC
+from drainerwatch.constants import (WAYBACK_COOLDOWN_SEC, WAYBACK_MAX_TRIES, WAYBACK_PER_RUN, WAYBACK_PER_RUN_ANON, WAYBACK_RETRY_SEC,
+                                    WAYBACK_TIME_BOX)
 from drainerwatch.db import connect, meta_get
 from drainerwatch.render import build_payload
 from drainerwatch.util import iso
@@ -114,30 +115,49 @@ def test_candidates_only_ok_newest_first_never_baseline():
 # ---------- CDX ----------
 def test_existing_capture_is_recorded_and_no_save_requested(monkeypatch):
     conn = db()
-    add(conn, "x.example", age=3600)
+    add(conn, "x.example", age=2 * 86400)
     n = net(monkeypatch, {("GET", CDX): CDX_HIT})
-    st = run(conn)
+    st = run(conn, keys=(None, None))                                       # anonymous mode only
     assert st["existing"] == 1 and st["saved"] == 0 and st["checked"] == 1
     assert row(conn, "x.example")["status"] == "exists"
     assert row(conn, "x.example")["snapshot_url"] == f"https://web.archive.org/web/{TS}/https://x.com/"
     assert [c["method"] for c in n.calls] == ["GET"] and n.calls[0]["params"]["url"] == "x.example"
-    assert n.calls[0]["params"]["limit"] == -1 and n.calls[0]["params"]["from"] == iso(NOW - 3600)[:10].replace("-", "")
-    run(conn, NOW + 99999)                                                  # recorded: never asked again
+    assert n.calls[0]["params"]["limit"] == -1 and n.calls[0]["params"]["from"] == iso(NOW - 2 * 86400)[:10].replace("-", "")
+    run(conn, NOW + 99999, keys=(None, None))                               # recorded: never asked again
     assert len(n.calls) == 1
 
 
+def test_keyed_mode_never_asks_cdx(monkeypatch):
+    conn = db()
+    add(conn, "x.example", age=2 * 86400)
+    n = net(monkeypatch, {("GET", CDX): CDX_HIT, ("POST", SAVE): SPN_OK})
+    assert run(conn)["submitted"] == 1 and not any(c["url"] == CDX for c in n.calls)
+
+
+def test_no_cdx_for_a_domain_younger_than_a_day(monkeypatch):
+    conn = db()
+    add(conn, "x.example", age=3600)
+    n = net(monkeypatch, {("GET", CDX): CDX_HIT, ("GET", "https://web.archive.org/save/https://x.example/"): Resp(200, b"", {})})
+    st = run(conn, keys=(None, None))
+    assert st["checked"] == 1 and not any(c["url"] == CDX for c in n.calls)
+
+
 # ---------- keyed SPN2 ----------
-def test_keyed_success_sends_the_documented_request(monkeypatch):
+def test_keyed_submit_is_not_awaited_and_resolved_next_run(monkeypatch):
     conn = db()
     add(conn, "x.example")
     n = net(monkeypatch, {("GET", CDX): EMPTY, ("POST", SAVE): SPN_OK,
                           ("GET", JOB_URL): status(status="success", timestamp=TS, original_url="https://x.example/")})
     st = run(conn)
-    assert st["saved"] == 1 and st["pending"] == 0
+    assert st["submitted"] == 1 and st["pending"] == 1 and st["saved"] == 0
+    assert not any(c["url"] == JOB_URL for c in n.calls)                    # no status polling inside the submitting run
     post = next(c for c in n.calls if c["method"] == "POST")
     assert post["data"] == {"url": "https://x.example/", "capture_outlinks": "0", "capture_screenshot": "1", "skip_first_archive": "1",
                             "if_not_archived_within": "7d"}
     assert post["headers"]["Authorization"] == f"LOW {ACC}:{SEC}" and post["headers"]["Accept"] == "application/json"
+    assert row(conn, "x.example")["status"] == "pending" and row(conn, "x.example")["job_id"] == "job-1234-abcd"
+    st = run(conn, NOW + 480)                                               # next run: one status call
+    assert st["saved"] == 1 and sum(c["url"] == JOB_URL for c in n.calls) == 1
     assert row(conn, "x.example")["status"] == "archived" and row(conn, "x.example")["snapshot_ts"] == TS
     assert row(conn, "x.example")["snapshot_url"] == f"https://web.archive.org/web/{TS}/https://x.example/"
     assert all(urlparse(c["url"]).hostname == "web.archive.org" for c in n.calls)      # keys only go to archive.org
@@ -147,11 +167,11 @@ def test_keyed_pending_then_success_next_run(monkeypatch):
     conn = db()
     add(conn, "x.example")
     n = net(monkeypatch, {("GET", CDX): EMPTY, ("POST", SAVE): SPN_OK,
-                          ("GET", JOB_URL): [status(status="pending"), status(status="pending"), status(status="pending"),
-                                             status(status="success", timestamp=TS, original_url="https://x.example/")]})
-    st = run(conn)
-    assert st["pending"] == 1 and row(conn, "x.example")["status"] == "pending" and row(conn, "x.example")["job_id"] == "job-1234-abcd"
-    st = run(conn, NOW + 600)
+                          ("GET", JOB_URL): [status(status="pending"), status(status="success", timestamp=TS, original_url="https://x.example/")]})
+    assert run(conn)["pending"] == 1
+    st = run(conn, NOW + 480)
+    assert st["pending"] == 1 and row(conn, "x.example")["status"] == "pending"
+    st = run(conn, NOW + 960)
     assert st["saved"] == 1 and row(conn, "x.example")["status"] == "archived"
     assert sum(c["method"] == "POST" for c in n.calls) == 1                  # no second capture request
 
@@ -163,11 +183,12 @@ def test_keyed_error_retried_after_window_up_to_max_tries(monkeypatch):
     n = net(monkeypatch, {("GET", CDX): EMPTY, ("POST", SAVE): SPN_OK, ("GET", JOB_URL): err})
     t = NOW
     for i in range(1, WAYBACK_MAX_TRIES + 1):
-        assert run(conn, t)["errors"] == 1
+        assert run(conn, t)["submitted"] == 1
+        assert run(conn, t + 60)["errors"] == 1                             # the next run reads the job's error
         r = row(conn, "x.example")
         assert r["status"] == "error" and r["tries"] == i and "invalid-host-resolution" in r["note"]
-        assert run(conn, t + WAYBACK_RETRY_SEC - 1)["checked"] == 0           # window not over
-        t += WAYBACK_RETRY_SEC + 1
+        assert run(conn, t + 60 + WAYBACK_RETRY_SEC - 1)["checked"] == 0      # window not over
+        t += 60 + WAYBACK_RETRY_SEC + 1
     posts = sum(c["method"] == "POST" for c in n.calls)
     assert run(conn, t)["checked"] == 0 and sum(c["method"] == "POST" for c in n.calls) == posts      # max tries reached
 
@@ -179,9 +200,74 @@ def test_keyed_per_run_cap_and_pacing(monkeypatch):
     slept = []
     monkeypatch.setattr(wayback, "_sleep", slept.append)
     net(monkeypatch, {("GET", CDX): EMPTY, ("POST", SAVE): SPN_OK, ("GET", "https://web.archive.org/save/status/*"): status(status="pending")})
-    run(conn)                                                               # the cap, not the box, ends it
-    assert conn.execute("SELECT COUNT(*) FROM domain_archive").fetchone()[0] == WAYBACK_PER_RUN
-    assert wayback.WAYBACK_PACE_SEC in slept
+    st = run(conn)                                                          # the cap, not the box, ends it
+    assert conn.execute("SELECT COUNT(*) FROM domain_archive").fetchone()[0] == WAYBACK_PER_RUN == st["submitted"] >= 5
+    assert slept == [wayback.WAYBACK_PACE_SEC] * (WAYBACK_PER_RUN - 1)       # paced submits, no waiting for jobs
+    assert WAYBACK_PER_RUN * 1 + (WAYBACK_PER_RUN - 1) * wayback.WAYBACK_PACE_SEC < WAYBACK_TIME_BOX
+
+
+def test_keyed_too_many_pending_jobs_limits_submits(monkeypatch):
+    conn = db()
+    for i in range(WAYBACK_PER_RUN):
+        add(conn, f"d{i}.example", age=i)
+    for i in range(wayback.WAYBACK_MAX_PENDING - 2):
+        conn.execute("INSERT INTO domain_archive VALUES(?,1,?,'pending','job-xxxx-%d',NULL,NULL,NULL)" % i, (f"p{i}.example", NOW - 60))
+    conn.commit()
+    net(monkeypatch, {("GET", CDX): EMPTY, ("POST", SAVE): SPN_OK, ("GET", "https://web.archive.org/save/status/*"): status(status="pending")})
+    assert run(conn)["submitted"] == 2
+
+
+def test_keyed_busy_answer_ends_submits_for_the_run(monkeypatch):
+    conn = db()
+    for i in range(3):
+        add(conn, f"d{i}.example", age=i)
+    busy = Resp(200, dict(status="error", status_ext="error:user-session-limit", message="You have already reached the limit of active sessions"))
+    n = net(monkeypatch, {("GET", CDX): EMPTY, ("POST", SAVE): [SPN_OK, busy, SPN_OK]})
+    st = run(conn)
+    assert st["submitted"] == 1 and "busy" in st["stopped"] and sum(c["method"] == "POST" for c in n.calls) == 2
+    assert row(conn, "d1.example") is None                                  # nothing recorded: tried again next run
+
+
+def test_blocked_is_its_own_status_and_retried_once_after_a_day(monkeypatch):
+    conn = db()
+    add(conn, "x.example")
+    blk = status(status="error", status_ext="error:no-request",
+                 message="The target server blocks access to the Wayback Machine (HTTP status=403).")
+    n = net(monkeypatch, {("GET", CDX): EMPTY, ("POST", SAVE): SPN_OK, ("GET", JOB_URL): blk})
+    run(conn)
+    st = run(conn, NOW + 60)
+    assert st["blocked"] == 1 and st["errors"] == 0 and row(conn, "x.example")["status"] == "blocked"
+    assert run(conn, NOW + 6 * 3600 + 100)["checked"] == 0                  # not retried after the error window
+    conn.execute("UPDATE domain_dns SET resolved_at=?", (NOW + 86400 + 100,))
+    assert run(conn, NOW + 86400 + 120)["submitted"] == 1                   # one retry after a day
+    assert run(conn, NOW + 86400 + 200)["blocked"] == 1
+    assert row(conn, "x.example")["tries"] >= WAYBACK_MAX_TRIES
+    conn.execute("UPDATE domain_dns SET resolved_at=?", (NOW + 3 * 86400,))
+    posts = sum(c["method"] == "POST" for c in n.calls)
+    run(conn, NOW + 3 * 86400 - 10)
+    assert sum(c["method"] == "POST" for c in n.calls) == posts             # never again
+    assert build_payload(conn, now=NOW + 86400)["domains_total"]["archive_blocked"] == 1
+
+
+def test_priority_ours_first_then_fresh_live_feed(monkeypatch):
+    conn = db()
+    add(conn, "feed-new.example", age=60)
+    add(conn, "feed-old.example", age=4 * 86400)                            # older than 3 days: skipped
+    add(conn, "feed-stale-dns.example", age=120)
+    conn.execute("UPDATE domain_dns SET resolved_at=? WHERE domain='feed-stale-dns.example'", (NOW - 2 * 86400,))
+    add(conn, "feed-nx.example", age=30, dns="nxdomain")
+    add(conn, "ours-old.example", age=2 * 86400)
+    add(conn, "ours-new.example", age=600)
+    add(conn, "ours-nx-fresh.example", age=900, dns="nxdomain")
+    add(conn, "ours-nx-stale.example", age=950, dns="nxdomain")
+    conn.execute("UPDATE domains SET sources=? WHERE domain LIKE 'ours-%'", (domains.PIVOT_BIT,))
+    conn.execute("INSERT INTO domain_scans(domain,checked_at,tries,uuid,scanned_at) VALUES('ours-nx-fresh.example',?,1,'u1',?),"
+                 "('ours-nx-stale.example',?,1,'u2',?)", (NOW, NOW - 3600, NOW, NOW - 3 * 86400))
+    conn.commit()
+    got = [r["domain"] for r in wayback.candidates(conn, NOW)]
+    assert got == ["ours-new.example", "ours-nx-fresh.example", "ours-old.example", "feed-new.example"]
+    conn.execute("INSERT INTO domain_archive VALUES('ours-nx-fresh.example',1,?,'error',NULL,NULL,NULL,'x')", (NOW - 7 * 3600,))
+    assert "ours-nx-fresh.example" not in [r["domain"] for r in wayback.candidates(conn, NOW)]       # a not-resolving one: once only
 
 
 def test_bad_keys_stop_with_cooldown(monkeypatch):
@@ -278,19 +364,46 @@ def test_payload_archive_fields():
 def test_index_content_sorted_and_stable(tmp_path):
     conn = db()
     conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen) VALUES('zeta.example',1,NULL,1),('alpha.example',3,?,?),('mid.example',2,NULL,1)", (NOW, NOW))
-    conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen,listed) VALUES('gone.example',1,NULL,1,0)")
+    conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen,listed) VALUES('gone.example',0,NULL,1,0)")
     conn.commit()
     r = domains.write_index(conn, tmp_path, NOW)
-    assert r == dict(file="domains-index.txt", count=3, generated_at=iso(NOW))
+    assert r == dict(file="domains-index.txt", count=4, generated_at=iso(NOW), columns=list(domains.INDEX_COLUMNS))
     raw = (tmp_path / "domains-index.txt").read_bytes()
-    assert raw.decode() == f"alpha.example\t{iso(NOW)}\tscamsniffer,metamask\nmid.example\t\tmetamask\nzeta.example\t\tscamsniffer\n" and b"\r" not in raw
-    assert domains.write_index(conn, tmp_path, NOW + 999)["generated_at"] == iso(NOW)             # unchanged table: same file, same stamp
+    assert raw.decode() == (f"alpha.example\t{iso(NOW)}\tscamsniffer,metamask\t1\t\t\t\t\t\t\n"
+                            "gone.example\t\t\t0\t\t\t\t\t\t\n"                              # delisted rows are kept and searchable
+                            "mid.example\t\tmetamask\t1\t\t\t\t\t\t\nzeta.example\t\tscamsniffer\t1\t\t\t\t\t\t\n") and b"\r" not in raw
+    assert domains.write_index(conn, tmp_path, NOW + 999)["generated_at"] == iso(NOW)             # unchanged tables: same file, same stamp
     assert (tmp_path / "domains-index.txt").read_bytes() == raw
     conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen) VALUES('beta.example',1,NULL,5)")
     r = domains.write_index(conn, tmp_path, NOW + 1000)
-    assert r["count"] == 4 and r["generated_at"] == iso(NOW + 1000) and (tmp_path / "domains-index.txt").read_text().splitlines()[1].startswith("beta.example")
+    assert r["count"] == 5 and r["generated_at"] == iso(NOW + 1000) and (tmp_path / "domains-index.txt").read_text().splitlines()[1].startswith("beta.example")
+    conn.execute("INSERT INTO domain_dns(domain,resolved_at,tries,status) VALUES('beta.example',?,1,'nxdomain')", (NOW + 1100,))
+    assert domains.write_index(conn, tmp_path, NOW + 1200)["generated_at"] == iso(NOW + 1200)     # a DNS change rewrites it
     (tmp_path / "domains-index.txt").unlink()                                                      # fresh CI checkout: rewritten
-    assert domains.write_index(conn, tmp_path, NOW + 2000)["count"] == 4 and (tmp_path / "domains-index.txt").exists()
+    assert domains.write_index(conn, tmp_path, NOW + 2000)["count"] == 5 and (tmp_path / "domains-index.txt").exists()
+
+
+def test_index_extra_columns(tmp_path):
+    conn = db()
+    conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen) VALUES('live.example',1,?,?),('ours.example',?,?,?),('dead.example',2,?,?)",
+                 (NOW, NOW, domains.PIVOT_BIT, NOW, NOW, NOW, NOW))
+    conn.execute("INSERT INTO domain_dns VALUES('live.example',?,1,'ok',NULL),('dead.example',?,1,'nxdomain',NULL),('ours.example',?,1,'ok',NULL)", (NOW, NOW, NOW))
+    for d, ip, t in (("live.example", "198.51.100.7", NOW), ("live.example", "2001:db8::1", NOW), ("live.example", "198.51.100.9", NOW - 99),
+                     ("ours.example", "203.0.113.5", NOW)):
+        conn.execute("INSERT INTO domain_ips VALUES(?,?,?,?)", (d, ip, t, t))
+    conn.execute("INSERT INTO ip_asn VALUES('198.51.100.7','64500','198.51.100.0/24','US',NULL,?)", (NOW,))
+    conn.execute("INSERT INTO domain_archive VALUES('live.example',1,?,'archived','j',?,'u',NULL),('dead.example',1,?,'blocked',NULL,NULL,NULL,'x')", (NOW, TS, NOW))
+    sha = "ab" * 32
+    conn.execute("INSERT INTO kit_hashes(hash,status) VALUES(?,'qualified')", (sha,))
+    conn.executemany("INSERT INTO domain_pivots(domain,via,value,seed_domain,seen_at) VALUES(?,'kit_hash',?,'live.example',?)",
+                     [("ours.example", sha, NOW), ("live.example", sha, NOW)])
+    conn.commit()
+    domains.write_index(conn, tmp_path, NOW)
+    lines = {ln.split("\t")[0]: ln.split("\t") for ln in (tmp_path / "domains-index.txt").read_text().splitlines()}
+    assert all(len(v) == len(domains.INDEX_COLUMNS) for v in lines.values())
+    assert lines["live.example"][3:] == ["1", "ok", "198.51.100.7,2001:db8::1", "64500", TS, "k_" + sha[:10], ""]
+    assert lines["ours.example"][2:] == ["urlscan_pivot", "1", "ok", "203.0.113.5", "", "", "k_" + sha[:10], "1"]
+    assert lines["dead.example"][3:] == ["1", "nx", "", "", "blocked", "", ""]
 
 
 def test_index_absent_without_domains(tmp_path):
@@ -303,8 +416,8 @@ def test_render_all_writes_index_and_total(tmp_path):
     conn.commit()
     site = tmp_path / "site"
     p = render.render_all(conn, tmp_path / "nope.html", site, tmp_path / "data", now=NOW)
-    assert p["domains_total"]["index"] == dict(file="domains-index.txt", count=1, generated_at=iso(NOW))
-    assert (site / "domains-index.txt").read_text() == "a.example\t\tscamsniffer\n"
+    assert p["domains_total"]["index"] == dict(file="domains-index.txt", count=1, generated_at=iso(NOW), columns=list(domains.INDEX_COLUMNS))
+    assert (site / "domains-index.txt").read_text() == "a.example\t\tscamsniffer\t1\t\t\t\t\t\t\n"
     assert json.loads((site / "data.json").read_text(encoding="utf-8"))["domains_total"]["index"]["count"] == 1
     p2 = render.render_all(connect(":memory:"), tmp_path / "nope.html", tmp_path / "s2", tmp_path / "d2", now=NOW)
     assert "index" not in p2["domains_total"]

@@ -1,10 +1,10 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react'
-import { SOURCE_NAME, asName, defang, domainsCSV, matchesQuery, normalizeQuery, searchIndex, urlscanHref } from '@/lib/domains'
+import { PIVOT_SOURCE, SOURCE_NAME, asName, defang, domainsCSV, foundByUs, looksLikeIp, matchesQuery, normalizeQuery, searchIndex, urlscanHref } from '@/lib/domains'
 import { ago, fmtDay, fmtInt, fmtStamp, mid, pl } from '@/lib/format'
 import { t } from '@/i18n/core'
 import { tr } from '@/i18n/react'
 import type { Case, Model } from '@/lib/model'
-import type { DomainArchive, DomainRow } from '@/lib/types'
+import type { DomainArchive, DomainCluster, DomainRow } from '@/lib/types'
 import { TIER_NAME, chainShort } from '@/lib/vocab'
 import { copyText, download } from './shared'
 
@@ -48,7 +48,28 @@ export function ArchiveNote({ a }: { a: DomainArchive | null | undefined }) {
     )
   if (a.status === 'pending') return <span className="sub muted" data-archive="pending">{t('dm.archivePending')}</span>
   if (a.status === 'error') return <span className="sub muted" data-archive="error">{t('dm.archiveFailed')}</span>
+  if (a.status === 'blocked') return <span className="sub muted" data-archive="blocked">{t('dm.archiveBlocked')}</span>
   return null
+}
+
+/** source names for display; the kit pivot is not a blocklist */
+const sourceLabel = (s: string) => (s === PIVOT_SOURCE ? t('dm.foundBadge') : SOURCE_NAME[s] || s)
+
+/** "found by us" badge and how the kit pivot reached the domain (the seed domain defanged, never a link) */
+export function PivotNote({ r }: { r: DomainRow }) {
+  const ours = foundByUs(r)
+  const p = r.pivot
+  const seed = p?.seed_domain && p.seed_domain !== r.domain ? p.seed_domain : null      // the seed's own row: no "same as itself"
+  const how = p ? (p.via === 'project_id'
+    ? (seed ? t('dm.sameProject', { d: defang(seed) }) : t('dm.sameProjectAny'))
+    : (seed ? t('dm.sameKit', { d: defang(seed) }) : t('dm.sameKitAny'))) : ''
+  if (!ours && !p) return null
+  return (
+    <span className="sub dom-pivot" data-pivot={p?.via || 'source'}>
+      {ours ? <span className="badge-ours" title={t('dm.foundTitle')}>{t('dm.foundBadge')}</span> : null}
+      {how ? <span className="dom-pivot-how">{how}</span> : null}
+    </span>
+  )
 }
 
 /** A domain as text (defanged), never a link; the button copies the real name. */
@@ -102,22 +123,67 @@ export function ResolvesTo({ r }: { r: DomainRow }) {
   )
 }
 
+/** Kit / projectId clusters (domains_total.clusters, top 20). Picking one puts its id into the search box. Domains are text, never links. */
+export function Clusters({ clusters, onShow, now }: { clusters: DomainCluster[]; onShow: (id: string) => void; now: number }) {
+  return (
+    <div className="dom-clusters" data-dom-clusters>
+      <h3 className="dom-cl-h">{t('dm.clH')}</h3>
+      <p className="muted small">{t('dm.clP')}</p>
+      <div className="rank-wrap">
+        <table className="ledger rank">
+          <thead><tr><th>{t('dm.clThId')}</th><th>{t('dm.clThDomains')}</th><th>{t('dm.clThKits')}</th><th>{t('dm.clThPids')}</th><th>{t('dm.clThSample')}</th><th>{t('dm.clThLast')}</th></tr></thead>
+          <tbody>
+            {clusters.map(c => (
+              <tr key={c.id} data-cluster-row={c.id}>
+                <td data-l={t('dm.clThId')}><button type="button" className="linkbtn mono small" onClick={() => onShow(c.id)} aria-label={t('dm.clShow', { id: c.id })}>{c.id}</button></td>
+                <td data-l={t('dm.clThDomains')}>{t('dm.clCounts', { n: fmtInt(c.domains), l: fmtInt(c.listed), f: fmtInt(c.discovered) })}</td>
+                <td data-l={t('dm.clThKits')} className="num">{fmtInt(c.hashes)}</td>
+                <td data-l={t('dm.clThPids')} className="wrapc">{c.project_ids.length ? c.project_ids.map(p => (
+                  <span key={p} className="addr dom-pid"><span className="mono small">{p}</span> <CopyText text={p} label={t('dm.copyPid', { p })} /></span>
+                )) : <span className="muted">—</span>}</td>
+                <td data-l={t('dm.clThSample')} className="wrapc"><span className="mono small dom-sample">{c.sample.map(defang).join(', ')}</span>{' '}
+                  {c.sample.length ? <CopyText text={c.sample.join('\n')} label={t('dm.copySample')} /> : null}</td>
+                <td data-l={t('dm.clThLast')}>{c.last_seen ? <span title={fmtStamp(c.last_seen)}>{ago(c.last_seen, now)}</span> : <span className="muted">—</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 /** Domains tab: newest domains from the public blocklists (data.json `domains`). Not a rating input. */
 export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Model; onOpen: (c: Case) => void; initialQuery?: string }) {
   const rows = model.data.domains
   const dt = model.data.domains_total
   const [n, setN] = useState(PAGE)
   const [linkedOnly, setLinkedOnly] = useState(false)
+  const [oursOnly, setOursOnly] = useState(false)
+  const [aliveOnly, setAliveOnly] = useState(false)
   const [q, setQ] = useState(initialQuery)
   const [idx, setIdx] = useState<IndexState>({ state: 'idle' })
   useEffect(() => { setQ(initialQuery); setN(PAGE) }, [initialQuery])
   const dq = useDeferredValue(q)                               // typing stays instant; the filter runs a beat later
-  const shown = useMemo(() => (rows || []).filter(r => (!linkedOnly || r.linked.length) && matchesQuery(r, dq)), [rows, linkedOnly, dq])
-  const needle = useMemo(() => (/\s/.test(dq.trim()) ? '' : normalizeQuery(dq)), [dq])
+  const queried = useMemo(() => (rows || []).filter(r => matchesQuery(r, dq)), [rows, dq])
+  const shown = useMemo(() => queried.filter(r => (!linkedOnly || r.linked.length) && (!oursOnly || foundByUs(r)) && (!aliveOnly || r.alive === true)),
+    [queried, linkedOnly, oursOnly, aliveOnly])
+  const nOurs = useMemo(() => queried.filter(foundByUs).length, [queried])
+  const nAlive = useMemo(() => queried.filter(r => r.alive === true).length, [queried])
+  const needle = useMemo(() => {
+    const raw = dq.trim().toLowerCase()
+    return /\s/.test(raw) ? '' : looksLikeIp(raw) ? raw : normalizeQuery(dq)      // an IPv6 `::1` is not a port
+  }, [dq])
   const index = dt?.index
   const wantIndex = !!index && needle.length >= MIN_INDEX_QUERY
   const indexUrl = index ? index.file + '?v=' + encodeURIComponent(index.generated_at) : ''
-  const found = useMemo(() => (idx.state === 'ready' && wantIndex && idx.text != null ? searchIndex(idx.text, needle, INDEX_SHOWN) : null), [idx, wantIndex, needle])
+  const found = useMemo(() => (idx.state === 'ready' && wantIndex && idx.text != null ? searchIndex(idx.text, needle, INDEX_SHOWN, index?.columns) : null),
+    [idx, wantIndex, needle, index?.columns])
+  const rich = !!index?.columns && index.columns.length > 3            // the newer index with listed / DNS / IP / archive / cluster columns
+  const showCluster = (id: string) => {
+    setQ(id); setN(PAGE); setLinkedOnly(false); setOursOnly(false); setAliveOnly(false)
+    document.getElementById('domains')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+  }
   const loadIndex = () => {
     setIdx({ state: 'loading' })
     fetchIndex(indexUrl).then(text => setIdx({ state: 'ready', text }), e => setIdx({ state: 'error', error: String(e?.message || e) }))
@@ -140,6 +206,8 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
         <p className="frz-lead">
           {tr('dm.lead', { n24: <b className="num" data-dom-24h>{fmtInt(dt.new_24h)}</b>, n7: <b className="num" data-dom-7d>{fmtInt(dt.new_7d)}</b> })}
           {' '}{t('dm.listed', { n: dt.listed })}{dt.linked ? tr('dm.linked', { n: <b className="num">{fmtInt(dt.linked)}</b> }) : t('dm.noneLinked')}
+          {dt.discovered ? <>{' '}{tr('dm.leadFound', { n: <b className="num" data-dom-found>{fmtInt(dt.discovered)}</b> })}</> : null}
+          {dt.alive != null ? <>{dt.discovered ? '' : ' '}{tr('dm.leadAlive', { n: <b className="num" data-dom-alive>{fmtInt(dt.alive)}</b> })}</> : null}
         </p>
         {dt.top_asn?.length ? (
           <p className="frz-lead small" data-top-asn>{t('dm.topAsn', { list: dt.top_asn.map(a => `${asLabel(a.asn)} ${asName(a.asname, a.cc) || ''} (${a.n})`.replace('  ', ' ')).join(', ') })}</p>
@@ -151,6 +219,8 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
           <input className="search dom-search" type="search" value={q} onChange={e => { setQ(e.target.value); setN(PAGE) }} aria-label={t('dm.searchAria')}
             placeholder={t('dm.searchPh')} autoComplete="off" spellCheck={false} />
           <button className="chipf" aria-pressed={linkedOnly} onClick={() => { setLinkedOnly(x => !x); setN(PAGE) }}>{t('dm.linkedOnly')}</button>
+          {dt.discovered != null ? <button className="chipf" data-chip="ours" aria-pressed={oursOnly} onClick={() => { setOursOnly(x => !x); setN(PAGE) }}>{t('dm.foundOnly', { n: nOurs })}</button> : null}
+          {dt.alive != null ? <button className="chipf" data-chip="alive" aria-pressed={aliveOnly} onClick={() => { setAliveOnly(x => !x); setN(PAGE) }}>{t('dm.aliveOnly', { n: nAlive })}</button> : null}
           <span className="muted small" data-dom-count>{t('dm.count', { k: shown.length, n: rows.length })}</span>
           <button className="btn csv" onClick={csv} disabled={!shown.length}>{t('dm.csv')}</button>
         </div>
@@ -162,10 +232,11 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
                 {shown.slice(0, n).map(r => {
                   const u = r.urlscan
                   return (
-                    <tr key={r.domain} data-domain-row={r.domain}>
-                      <td className="who" data-l={t('dm.thDomain')}><DomainName domain={r.domain} />{u?.title ? <span className="sub" title={u.title}>{u.title.length > 60 ? u.title.slice(0, 59) + '…' : u.title}</span> : null}</td>
+                    <tr key={r.domain} data-domain-row={r.domain} className={r.alive === false ? 'dom-dead' : undefined} title={r.alive === false ? t('dm.deadTitle') : undefined}>
+                      <td className="who" data-l={t('dm.thDomain')}><DomainName domain={r.domain} />{u?.title ? <span className="sub" title={u.title}>{u.title.length > 60 ? u.title.slice(0, 59) + '…' : u.title}</span> : null}<PivotNote r={r} />
+                        {r.cluster ? <button type="button" className="linkbtn small dom-cl" onClick={() => showCluster(r.cluster!)} aria-label={t('dm.clShow', { id: r.cluster })}>{t('dm.inCluster', { id: r.cluster })}</button> : null}</td>
                       <td data-l={t('dm.thFirst')}><span title={fmtStamp(r.first_seen)}>{ago(r.first_seen, model.now)}</span><span className="sub">{fmtDay(r.first_seen)}</span></td>
-                      <td data-l={t('dm.thListed')}>{r.sources.map(s => SOURCE_NAME[s] || s).join(', ')}</td>
+                      <td data-l={t('dm.thListed')}>{r.sources.map(sourceLabel).join(', ')}</td>
                       <td data-l={t('dm.thResolves')} className="wrapc"><ResolvesTo r={r} /></td>
                       <td data-l={t('dm.thLinked')} className="wrapc">
                         {r.linked.length ? r.linked.map(l => {
@@ -182,8 +253,8 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
             </table>
             {shown.length > n ? <button className="btn more-btn" onClick={() => setN(x => x + 25)}>{t('dm.moreOf', { k: Math.min(25, shown.length - n), m: shown.length - n })}</button> : null}
           </div>
-        ) : <p className="empty" data-dom-empty>{q.trim() || linkedOnly
-          ? (q.trim() ? t('dm.noMatch') : t('dm.noLinked')) + (index && q.trim() ? t('dm.searchBelow') : '.')
+        ) : <p className="empty" data-dom-empty>{q.trim() || linkedOnly || oursOnly || aliveOnly
+          ? (q.trim() || oursOnly || aliveOnly ? t('dm.noMatch') : t('dm.noLinked')) + (index && q.trim() ? t('dm.searchBelow') : '.')
           : t('dm.noNew')}</p>}
         {index && q.trim() ? (
           <div className="dom-index" data-dom-index>
@@ -197,13 +268,25 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
                   {found.hits.length ? (
                     <div className="rank-wrap">
                       <table className="ledger rank">
-                        <thead><tr><th>{t('dm.thDomain')}</th><th>{t('dm.thFirst')}</th><th>{t('dm.thListed')}</th></tr></thead>
+                        <thead><tr><th>{t('dm.thDomain')}</th><th>{t('dm.thFirst')}</th><th>{t('dm.thListed')}</th>
+                          {rich ? <><th>{t('dm.thDns')}</th><th>{t('dm.thArchive')}</th><th>{t('dm.thCluster')}</th></> : null}</tr></thead>
                         <tbody>
                           {found.hits.map(h => (
-                            <tr key={h.domain} data-index-row={h.domain}>
-                              <td className="who" data-l={t('dm.thDomain')}><DomainName domain={h.domain} /></td>
+                            <tr key={h.domain} data-index-row={h.domain} className={h.dns && h.dns !== 'ok' ? 'dom-dead' : undefined}>
+                              <td className="who" data-l={t('dm.thDomain')}><DomainName domain={h.domain} />
+                                {h.pivot && h.sources.every(s => s === PIVOT_SOURCE) ? <span className="sub dom-pivot"><span className="badge-ours" title={t('dm.foundTitle')}>{t('dm.foundBadge')}</span></span> : null}</td>
                               <td data-l={t('dm.thFirst')}>{h.first_seen ? <><span title={fmtStamp(h.first_seen)}>{ago(h.first_seen, model.now)}</span><span className="sub">{fmtDay(h.first_seen)}</span></> : <span className="muted">{t('dm.alreadyListed')}</span>}</td>
-                              <td data-l={t('dm.thListed')}>{h.sources.map(x => SOURCE_NAME[x] || x).join(', ')}</td>
+                              <td data-l={t('dm.thListed')}>{h.sources.filter(x => x !== PIVOT_SOURCE).map(x => SOURCE_NAME[x] || x).join(', ')}
+                                {h.listed === false ? <span className="sub muted" data-delisted>{t('dm.delisted')}</span> : null}</td>
+                              {rich ? <>
+                                <td data-l={t('dm.thDns')} className="wrapc">
+                                  {h.dns === 'ok' ? <>{h.ips[0] ? <span className="mono small">{h.ips[0]}</span> : 'ok'}{h.ips.length > 1 ? <span className="sub">{t('dm.moreIps', { n: h.ips.length - 1 })}</span> : null}{h.asn ? <span className="sub">{asLabel(h.asn)}</span> : null}</>
+                                    : <span className="muted">{h.dns === 'nx' ? 'NXDOMAIN' : h.dns === 'noanswer' ? t('dm.noA') : h.dns === 'error' ? t('dm.lookupFailed') : t('dm.notResolved')}</span>}
+                                </td>
+                                <td data-l={t('dm.thArchive')}>{h.archive === 'blocked' ? <span className="muted">{t('dm.archiveBlocked')}</span>
+                                  : h.archive ? <span>{t('dm.ixArchived')} <span className="sub">{h.archive.slice(0, 4)}-{h.archive.slice(4, 6)}-{h.archive.slice(6, 8)}</span></span> : <span className="muted">—</span>}</td>
+                                <td data-l={t('dm.thCluster')}>{h.cluster ? <button type="button" className="linkbtn small mono" onClick={() => showCluster(h.cluster)} aria-label={t('dm.clShow', { id: h.cluster })}>{h.cluster}</button> : <span className="muted">—</span>}</td>
+                              </> : null}
                             </tr>
                           ))}
                         </tbody>
@@ -214,7 +297,11 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
               ) : null}
           </div>
         ) : null}
-        <p className="note-row"><span>{rows.length ? t('dm.onlyNewest', { domains: pl('n.newestDomain', rows.length) }) : null}{t('dm.note', { n: dt.baseline, archived: dt.archived ? t('dm.archivedN', { n: dt.archived }) : '' })}</span></p>
+        {dt.clusters?.length ? <Clusters clusters={dt.clusters} onShow={showCluster} now={model.now} /> : null}
+        <p className="note-row"><span>{rows.length ? t('dm.onlyNewest', { domains: pl('n.newestDomain', rows.length) }) : null}{t('dm.note', {
+          n: dt.baseline,
+          archived: (dt.archived ? t('dm.archivedN', { n: dt.archived }) : '') + (dt.archive_blocked ? t('dm.blockedN', { n: dt.archive_blocked }) : ''),
+        })}{dt.discovered != null ? t('dm.notePivot') : ''}</span></p>
       </div>
     </section>
   )

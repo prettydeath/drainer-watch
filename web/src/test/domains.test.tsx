@@ -40,7 +40,7 @@ describe('domain helpers', () => {
     expect(urlscanHref('https://evil.example/result/' + UUID + '/')).toBeNull()
     expect(urlscanHref('javascript:alert(1)')).toBeNull()
     const csv = domainsCSV(withDomains().domains!)
-    expect(csv.split('\r\n')[0]).toBe('domain,first_seen,sources,ip,asn,asn_name,country,page_title,urlscan_result,linked_cases,dns_status,resolved_ips,past_ips,dns_asn,dns_asn_name,dns_cc,cname,wayback_snapshot')
+    expect(csv.split('\r\n')[0]).toBe('domain,first_seen,sources,ip,asn,asn_name,country,page_title,urlscan_result,linked_cases,dns_status,resolved_ips,past_ips,dns_asn,dns_asn_name,dns_cc,cname,wayback_snapshot,found_by_us,cluster,alive')
     expect(csv).toContain('fresh-drain.xyz,2026-11-23T09:00:00Z,scamsniffer; metamask,188.114.97.3,AS13335,CLOUDFLARENET,US,Claim your airdrop,' + RESULT + ',' + c0.chain + ':' + c0.address + ',ok,188.114.97.3; 188.114.97.4,9.9.9.9,AS13335,"CLOUDFLARENET - Cloudflare, Inc., US",US,edge.cdn.example,')
     expect(csv).toContain('no-scan.example,2026-11-22T09:00:00Z,scamsniffer,,,,,,,,nxdomain,,1.1.1.1,,,,,')
   })

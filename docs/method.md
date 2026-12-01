@@ -45,45 +45,80 @@ a phishing site is never opened, fetched or executed by us.
 * **First seen means "first seen in a blocklist".** The first time a feed is read, everything in it is stored as baseline (no
   first_seen; counted, never published). A domain gets a real first_seen only when it shows up in a later diff, so it dates the listing,
   not the registration: a domain registered months ago and listed today is "new". A domain that was already in the other feed's baseline
-  stays baseline. Delisted domains are kept (a relisted one keeps its date) but are not published.
-* **urlscan.io.** Each run the newest 15 unchecked non-baseline domains are looked up with the keyless search
-  (`page.domain:<name>`, latest scan only: IP, ASN, country, page title, final URL, result link; no screenshots). The search only
-  reaches scans of the last 30 days and many new domains have none; those are looked up once more after a day. Requests are paced,
-  a 429 is waited out only when `Retry-After` fits the 45 s budget, and any failure just ends the pass.
+  stays baseline. No domain is ever deleted: a domain that leaves a feed keeps its row (`listed=0`) and everything learned about it
+  (DNS and IP history, ASN, scans, archive, pivot evidence); a relisted one keeps its date. Delisted domains are not in the published rows,
+  but they are in the full search file.
+* **urlscan.io.** Each run up to 15 lookups. Domains found by the kit pivot (below) come first: their newest scan is already known,
+  so only its DOM text is read, no search. Then the newest unchecked non-baseline domains that are alive (latest DNS answer `ok`) are
+  searched (`page.domain:<name>`, latest scan only: IP, ASN, country, page title, final URL, result link; no screenshots). A dead feed
+  domain is not searched: most blocklist domains are already NXDOMAIN when we see them (42 of 80 in one run), and a search rarely pays off
+  for them. An alive domain urlscan does not know yet is looked up once more after a day. With `URLSCAN_API_KEY` the pass reads the
+  key's remaining daily quota (`/user/quotas/`, cached 10 minutes) and stops searching while fewer than 300 searches are left, which are
+  kept for the kit pivot. Requests are paced, a 429 is waited out only when `Retry-After` fits the budget, and any failure ends the pass.
 * **Linking.** The DOM text of that scan is read as text (2 MB cap, never executed) and every EVM and TRON address on it is matched
   against what we already have: flagged contracts, and payout wallets and deployers of Confirmed / Likely drainers (service sweeps and
   poisoning are excluded). Only matches are stored, plus how many other addresses the page had. Limits: urlscan hands out DOM text only
   with an API key (`URLSCAN_API_KEY`; keyless it answers 403, so without the key there are no links at all); kits often load the
   spender from their server after the page renders, so the DOM does not contain it; a link exists only if the address was already known
   when the page was checked; and a domain is looked up once, so addresses we flag later are not added to old domains.
-* **DNS and ASN.** Each run resolves up to 80 non-baseline domains (never-resolved newest first; then domains first seen in the last 7 days
+* **DNS and ASN.** Each run resolves up to 80 non-baseline domains (domains found by us first, then feed domains; in each group
+  never-resolved newest first; then domains first seen in the last 7 days
   again after 24 h; a failed lookup after 1 h, 3 tries at most) with A and AAAA queries over public DNS-over-HTTPS: Cloudflare, Google
   when Cloudflare fails. Every IP a domain has returned is kept with first and last seen, so a moved site shows its earlier IPs.
   Each IP is mapped to ASN, prefix and country by Team Cymru's DNS service (also over DoH; cached 7 days) and the AS name per ASN.
   The phishing site itself is never contacted. Caveats: a Cloudflare address means the real host is hidden behind the proxy; a
   subdomain of a free host (pages.dev, workers.dev, github.io, ...) resolves to the platform, so it is marked "shared host" and left out of the
   top-ASN count. A domain that answers NXDOMAIN may simply be taken down already.
-* **Wayback capture** (evidence preservation, `wayback.py`). Candidates are listed non-baseline domains whose latest DNS answer is `ok`
-  (an NXDOMAIN name cannot be captured), newest first, not archived yet. For each one the CDX index
-  (`web.archive.org/cdx/search/cdx?url=<domain>&output=json&limit=-1&from=<first_seen date>`) is asked whether a capture since the first
-  listing exists; if so it is stored as `exists` and no capture is requested. Otherwise Save Page Now is asked to capture
-  `https://<domain>/`: with `IA_ACCESS_KEY` / `IA_SECRET_KEY` through SPN2 (`POST /save`, header `Authorization: LOW <access>:<secret>`,
-  `capture_outlinks=0`, `capture_screenshot=1`, `skip_first_archive=1`, `if_not_archived_within=7d`; the job is polled a few times,
-  a still-pending job is checked again on the next run), without keys through the anonymous `GET /save/<url>`, whose `Location` /
-  `Content-Location` header gives the snapshot time. Limits kept: SPN2 7 captures a minute for keyed and 3 a minute / 200 a day
-  for anonymous users, so a run makes at most 10 (keyed) or 3 (anonymous) save requests, paced; a 429 or 520-523 answer stops the pass and
-  starts a one-hour cool-down. A failed capture is retried after 6 hours, 3 tries at most. What is sent: the blocklisted domain URL,
-  to archive.org only (the keys never go anywhere else and are never logged). archive.org, not our runner, fetches the page.
-  A capture can fail or show an interstitial (the page may already be down, or cloaked); it is a best-effort preservation, not proof of content.
-  Snapshot addresses are published as text only, never as links: an archived drainer page replays its JavaScript when opened and could
-  still ask the visitor to connect a wallet.
+* **Wayback capture** (evidence preservation, `wayback.py`). Order: first the domains we found (kit pivot, in no blocklist), newest
+  first, when their DNS answer is `ok`, or once when it is not but urlscan scanned them in the last 24 hours (the page was up; DoH
+  answers differ by resolver and edge, and cloaked hosts flap). Then, with what is left, feed domains whose DNS answer is `ok` and at most
+  a day old, first seen in the last 3 days; older feed domains without a capture are skipped (mostly dead). `https://<domain>/` is sent
+  to Save Page Now: with `IA_ACCESS_KEY` / `IA_SECRET_KEY` through SPN2 (`POST /save`, header `Authorization: LOW <access>:<secret>`,
+  `capture_outlinks=0`, `capture_screenshot=1`, `skip_first_archive=1`, `if_not_archived_within=7d`). A keyed job is not waited for:
+  it is stored as pending and its status is asked once at the start of the next run (archive.org keeps a job about an hour, runs are
+  minutes apart). Submits are paced 9 s apart (7 captures a minute), 6 per run; a "too many captures running" answer ends the submits of
+  that run. Keyed runs skip the CDX pre-check, because `if_not_archived_within` already declines a duplicate. Without keys the anonymous
+  `GET /save/<url>` is used (3 a minute, 200 a day, 3 per run), with a CDX lookup first for domains older than a day; its `Location` /
+  `Content-Location` header gives the snapshot time. A 429 or 520-523 answer stops the pass and starts a one-hour cool-down. A failed
+  capture is retried after 6 hours, 3 tries at most. "The target server blocks access" (cloaking) is stored as `blocked`, tried once more
+  after a day, then never again. What is sent: the domain URL, to archive.org only (the keys never go anywhere else and are never logged).
+  archive.org, not our runner, fetches the page. A capture is best-effort preservation, not proof of content. Snapshot addresses are
+  published as text only, never as links: an archived drainer page replays its JavaScript when opened and could still ask the visitor
+  to connect a wallet.
+* **Kit pivot** (`pivot.py`, only with `URLSCAN_API_KEY`). Finds phishing domains that are in no blocklist yet. Only urlscan.io is
+  asked; we never contact the sites.
+  1. For a scanned domain (blocklisted ones first) the urlscan result lists every file the page loaded, with its sha256. Up to 3
+     candidates per page: JavaScript, HTML or wasm of at least 4 KB, not from a library, CDN, analytics or wallet-SDK host (jsdelivr,
+     unpkg, cdnjs, Google, Cloudflare and its `/cdn-cgi/` scripts, WalletConnect / Reown, ...).
+  2. Each candidate is searched on urlscan (`hash:<sha256>`). It counts as a kit file only when urlscan has at most 3000 hits for it,
+     at least 2 of the sites that served it are blocklisted, and blocklisted sites are at least 0.2 of all of them. Framework chunks,
+     challenge scripts and copies of a real dApp's bundle fail this: they have thousands of hits or almost no blocklisted sites. A rejected
+     file is never searched again; a file seen on one site only is searched once more after 3 days; a kit file again every day.
+  3. Every other site that served a kit file is added with the source `urlscan_pivot` ("found by us"), first seen = its oldest urlscan
+     scan in the results, at most 1000 per file. A site whose registered domain is more than a year old is never added (an old site
+     with the file is legit or hacked); free-hosting subdomains (pages.dev, ...) are exempt. A domain that is already blocklisted only
+     gets the evidence row. The pivot source is not a feed: the feed refresh never sets, clears or delists it.
+  4. Found domains then go through DNS, the urlscan DOM read and the Wayback capture like the others.
+  The thresholds come from a live test on 1 Dec 2026: kit files of known phishing pages had 0.22 to 1.0 of their sites blocklisted; a
+  CDN-hosted library on the same pages had 10000+ hits and 0.13; of 329 domains found, the sampled page titles were all phishing clones
+  (fake governance votes, "allocations", a fake Coinbase listing page).
+  Budget: 2 hash searches per run, at most 150 a day spread over the day, none while urlscan reports fewer than 50 searches left;
+  3 result reads and 2 file reads per run, none while fewer than 3000 retrieves are left; own 20 s time box.
+* **WalletConnect projectId clusters.** A `projectId=<32 hex>` is read from the page's request URLs, from its DOM text and from the
+  text of kit files (read from urlscan's `/responses/<sha256>/` as text, 2 MB cap, never executed or stored as a file). Most kits fake
+  the wallet modal without a real projectId (none in the live test), so it is a clustering signal only. Domains that share a kit file
+  or a projectId form a cluster (`k_` + 10 hex of the kit file, or `p_` + 10 hex of the projectId); the 20 largest are published.
 * **Search.** The Domains tab filters the published rows in the browser (domain, defanged domain or pasted URL, IP current or past, ASN,
-  AS name, page title, shared platform; `#domains?q=...` fills the box). The published rows are only the newest 300, so the full list of
-  listed domains is also written as `domains-index.txt` (one `domain<TAB>first_seen<TAB>sources` line per listed domain, sorted, about 15 MB,
-  gzip on the wire); the page downloads it only when the user asks, once per visit, and `domains_total.index` tells it the file exists.
-  The file is rewritten only when the domain table changed.
-* **Address search does not work keylessly.** Searching urlscan for a known drainer address returns nothing (the page-text and hash
-  fields are plan-gated; 8 ScamSniffer addresses gave no hit), so there is no reverse lookup from an address to domains.
+  AS name, page title, shared platform, cluster id, projectId; `#domains?q=...` fills the box), with "Found by us" and "Alive only"
+  filters. The published rows are the domains found by us first (up to 150, newest first), then feed domains up to 300 in total. Every
+  domain we keep (listed, delisted and found by us) is also written to `domains-index.txt`, one line per domain, sorted, tab-separated
+  columns in this fixed order: `domain`, `first_seen`, `sources`, `listed` (1/0), `dns` (ok, nx, noanswer, error or empty), `ips`
+  (current, comma-joined, at most 4), `asn` (of the first current IP), `archive` (snapshot time, `blocked` or empty), `cluster`, `pivot`
+  (1 = found by us). New columns are only appended; `domains_total.index.columns` names them. About 19 MB (2.8 MB gzip on the wire);
+  the page downloads it only when the user asks, once per visit, and searches it by domain, IP, exact ASN or cluster id.
+* **No address search.** Searching urlscan for a known drainer address returns nothing (page text is not a searchable field; 8
+  ScamSniffer addresses gave no hit), so there is no reverse lookup from an address to domains. The file-hash search the kit pivot
+  uses does work with a free key.
 
 ## Scanning and limitations
 
