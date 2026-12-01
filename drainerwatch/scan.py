@@ -4,7 +4,7 @@ import logging
 import time
 from collections import Counter, defaultdict
 
-from . import bytecode, detectors, enrich, gscan, wrules, wscan
+from . import bytecode, detectors, enrich, gscan, tradeguard, wrules, wscan
 from .auth7702 import authority_of
 from .constants import (GAP_AFTER_SEC, ALLOWLIST, ALLOWLIST_CSV, APPROVAL_KEEP_SEC, APPROVE_SELECTORS, BAIT_CAPTURE,
                         MALICIOUS_CATEGORIES, CHAINS, CONFIRMATIONS, D8_MAX_LOOKUPS, D8_MAX_SPENDER_NONCE,
@@ -371,6 +371,8 @@ def process_chunk(ctx, a, b, logs, txmeta=None):
         res = detectors.d2_confirm(c, t, ctx.is_contract, ctx.is_allowed, ctx.is_allowed, mb.get(c["tx"], ()))
         if not res:
             continue
+        if tradeguard.scan_check(ctx, c["tx"], c["victim"], tr):
+            continue                            # the victim got value back in the same tx: a trade, not a split drain
         spoof = ctx.tokens.is_spoof(c["token"])   # fake lookalike token: address-poisoning pattern, T3 at most
         ctx.tokens.ensure([c["token"]])
         legs = c["legs"]
@@ -422,6 +424,14 @@ def process_chunk(ctx, a, b, logs, txmeta=None):
         if sp7702:     # keep only pulls whose tx.to is an EIP-7702-delegated EOA (cheap: one cached code lookup each)
             ctx.ensure_codes(sp7702, cap=D8_MAX_LOOKUPS * 3)
             c8 = [c for c in c8 if c["via"] != "7702" or ctx.is_delegated(c["spender"])]
+            ap_by_tx = defaultdict(list)
+            for x in ap:
+                ap_by_tx[x["tx"]].append(x)
+            n0 = len(c8)       # tx.to must itself have pulled, not an order protocol it called (DW-ETH-C555)
+            c8 = [c for c in c8 if c["via"] != "7702" or detectors.d8_7702_spender_ok(
+                c, ap_by_tx.get(c["tx"], ()), ctx.owner_spenders,
+                [o for o in ((ctx.txs.get(c["tx"]) or {}).get("tg") or {}).get("others", ()) if o != c["spender"]])]
+            ctx.stats["d8_7702_not_spender"] += n0 - len(c8)
         ctx.stats["d8_candidates"] += len(c8)
         if c8:
             ctx.ensure_codes([x for c in c8 for x in (c["frm"], c["to"], c["spender"])], cap=D8_MAX_LOOKUPS * 3)
@@ -438,6 +448,8 @@ def process_chunk(ctx, a, b, logs, txmeta=None):
             for c in c8:
                 if not detectors.d8_confirm(c, ctx.is_contract, ctx.nonce, ctx.is_delegated):
                     continue
+                if tradeguard.scan_check(ctx, c["tx"], c["frm"], tr):
+                    continue                    # the "victim" got value back / an order protocol settled it: a trade
                 d = ctx.drain_row(c, c["frm"], c["spender"])
                 if d["usd"] is not None and d["usd"] < MIN_USD:
                     continue

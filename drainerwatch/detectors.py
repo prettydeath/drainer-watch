@@ -171,11 +171,30 @@ def d8_candidates(transfers, txs, is_allowed):
         elif is_allowed(to):
             continue
         else:   # tx.to may be the operator's own EIP-7702-delegated EOA batching the pulls; d8_confirm checks its code
-            via, spender = "7702", to
+            via, spender = "7702", to   # and d8_7702_spender_ok that tx.to (not a protocol it called) pulled
         if t["to"] in (spender, t["frm"]) or is_allowed(spender) or is_allowed(t["to"]) or is_allowed(t["frm"]):
             continue
         out.append(dict(t, spender=spender, via=via))
     return out
+
+
+def d8_7702_spender_ok(c, approvals, owner_spenders, emitters):
+    """A `via == '7702'` candidate takes tx.to (an EIP-7702-delegated EOA) as the spender. That is only right when tx.to
+    itself called transferFrom. Measured FP (DW-ETH-C555): a market maker's 7702 EOA calls an order protocol
+    (DSLOProtocol) which pulls the counterparty's tokens itself - the victim approved the protocol, not the EOA.
+    approvals: Approval logs of this tx; owner_spenders: victim -> spenders approved earlier (scan memory);
+    emitters: other contracts (not the moved tokens, not tx.to) that emitted logs in this tx, or None if unknown.
+      * an Approval(owner=victim, token) in the tx (allowance decrease by transferFrom) names the real msg.sender:
+        fire only if it is tx.to;
+      * a recorded approval victim -> tx.to: fire;
+      * otherwise fire only if no other contract took part in the tx (nothing else can have pulled)."""
+    sp, victim, tok = c["spender"], c["frm"], c["token"]
+    ap = [a for a in approvals if a["owner"] == victim and a["token"] == tok and a.get("kind", "approval") == "approval"]
+    if ap:
+        return any(a["spender"] == sp for a in ap)
+    if sp in owner_spenders.get(victim, ()):
+        return True
+    return not emitters
 
 
 def d8_confirm(c, is_contract, nonce, is_delegated=lambda a: False):

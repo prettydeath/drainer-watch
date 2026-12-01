@@ -3,7 +3,7 @@ W rules (most rules need the receipts source); g_block runs inside the ETH full-
 import logging
 from collections import defaultdict
 
-from . import bytecode, grules, wrules, wscan
+from . import bytecode, grules, tradeguard, wrules, wscan
 from .constants import (BAIT_CAPTURE, CHAINS, FAKE_CALL_CONTRACT_MAX, FAKE_CALL_SELECTORS, FAKE_CALL_MAX_RECIPIENT_NONCE,
                         FAKE_CALL_MAX_SENDER_NONCE, FAKE_CALL_NEAR_BLOCKS, FULL_BALANCE_MAX_LOOKUPS,
                         FUNDERS_MAX_RECIPIENT_NONCE, FUNDERS_TRACK_MIN, FUNDERS_WINDOW_SEC, LEGIT_7702_DELEGATES,
@@ -229,6 +229,10 @@ def counterfactual(ctx, tr, ap, auth_txs):
         except Exception:  # noqa: BLE001
             before = {}
     for (factory, c), legs in keep.items():
+        # C is an order / deposit wallet when an order protocol settled the tx or C got value back (tradeguard)
+        legs = [x for x in legs if not tradeguard.scan_check(ctx, x["tx"], c, tr)]
+        if not legs:
+            continue
         b0 = before.get((c, legs[0]["block"] - 1))
         if b0 is not None:
             how = "archive" if b0 in ("0x", "") else None

@@ -73,8 +73,10 @@ def describe(type_, d):
     if type_ == "redflag_payable":
         return f"payable call {d.get('name')} with {d.get('value_wei')} wei (native forwarding not visible without traces)"
     if type_ == "eoa_spender_pull":
-        return (f"EOA spender pulled {d.get('token')} from victim {d.get('victim')} to {d.get('recipient')} "
-                f"(via {d.get('via')})")
+        # the token first and named as such, the spender last: "EOA spender pulled <token>" read as if the token
+        # address were the spender once the UI shortened it (DW-ETH-C555)
+        return (f"pulled token {d.get('token')} from victim {d.get('victim')} to {d.get('recipient')}; spender: "
+                f"this EOA (via {d.get('via')})")
     if type_ == "approval_fingerprint":
         return (f"victim {d.get('victim')} approved token {d.get('token')} with the {d.get('kit')} kit amount "
                 f"(hard-coded approval value: kit fingerprint)")

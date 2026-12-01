@@ -96,6 +96,14 @@ def _ticker(t0):
 def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
     """Everything after the scan: roll-up, enrichment, freezable balances, exposure, alerts, render."""
     tick = _ticker(t0)
+    try:                                                 # stored pulls of T1/T2 subjects: did the "victim" get value back?
+        from . import tradeguard
+        from .tokens import Tokens
+        toks = {c: Tokens(conn, r, c) for c, r in rpcs.items()}
+        tradeguard.recheck(conn, rpcs, prices, tokens_of=toks.get)
+        tick("tradeguard")
+    except Exception as e:  # noqa: BLE001 - best effort; rollup works with whatever verdicts are stored
+        log.warning("tradeguard recheck failed: %s", redact(e))
     rows = rollup.rollup(conn, sd, labels)
     tick("rollup")
     try:

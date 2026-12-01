@@ -22,7 +22,9 @@ export const DETAIL_UK: Rule[] = [
     (_, tok, n, split) => `одна транзакція стягнула ${tok} з потерпілих (${n}) і розподілила: ${trSplit(split)}`],
   [R('owner-gated parametric transferFrom puller \\(CALLER==SLOAD check, no hard-coded address\\)'),
     () => 'параметричний стягувач transferFrom, доступний лише власнику (перевірка CALLER==SLOAD, без жорстко закодованої адреси)'],
-  [R(`EOA spender pulled ${A} from victim ${A} to ${A} \\(via (\\S+)\\)`),
+  [R(`pulled token ${A} from victim ${A} to ${A}; spender: this EOA \\(via (\\S+)\\)`),
+    (_, tok, v, to, via) => `стягнуто токен ${tok} з потерпілого ${v} на ${to}; spender — цей гаманець (EOA) (через ${via})`],
+  [R(`EOA spender pulled ${A} from victim ${A} to ${A} \\(via (\\S+)\\)`),     // before 2026-12-01
     (_, tok, v, to, via) => `spender-гаманець (EOA) стягнув ${tok} з потерпілого ${v} на ${to} (через ${via})`],
   [R(`victim ${A} called increaseApproval with (\\S+) for this spender on ${A}, feeLimit (\\S+) TRX \\(spender code: (\\S+)\\)`),
     (_, v, amt, tok, fee, code) => `потерпілий ${v} викликав increaseApproval на ${amt} для цього spender у ${tok}, feeLimit ${fee} TRX (код spender: ${code})`],

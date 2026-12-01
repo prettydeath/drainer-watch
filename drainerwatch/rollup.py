@@ -3,7 +3,7 @@ import hashlib
 import json
 from collections import defaultdict
 
-from . import bytecode, fpguard, policy, wrules
+from . import bytecode, fpguard, policy, tradeguard, wrules
 from .constants import (ALLOWLIST, CODEHASH_CLUSTER_MIN, INTEL_CSV, TRON_PULL_MULTI, CHAINS, AMM_FACTORIES, D4_MIN_TXS, D10_MIN_VICTIMS, D10_WINDOW, KIT_PUBLIC_CONTRACTS,
                         KIT_VANITY_RE, MALICIOUS_CATEGORIES, MIN_USD, ONESHOT_T1_WORKERS, POOL_SELECTORS, TRON_ALLOWLIST, TRON_FEE_MIN_HITS,
                         OPERATOR_WALLET_T2, SERIAL_DEPLOYER_T2, TRON_PERM_T2, TRON_PREFUND_T2, VANITY_MIN_APPROVERS)
@@ -64,7 +64,10 @@ UNVERIFIED_SPLIT_KEEP = {"kit_signature", "owner_gated_puller", "family_match", 
                          "bait_payable", "kit_exact", "kit_public", "pays_known_operator", "ms_deadline", "vanity_drainer"}
 # own evidence that was capped: never re-raised by cross-chain twins (K14) or cluster inheritance
 CAPPED_LABELS = {"unpriced_capped", "verified_capped", "tron_split_capped", "unverified_split_capped",
-                 "service_sweep_capped", "custody_contract_capped"}
+                 "service_sweep_capped", "custody_contract_capped", tradeguard.CAP_TRADE, tradeguard.CAP_SETTLE}
+# any cap (own evidence judged a service / trade / weak-only): such a row neither lends its tier to a cluster nor is
+# raised by W12 / W13 re-tiering (that would re-read WEAK labels the policy already discounted)
+ANY_CAP = CAPPED_LABELS | policy.CAP_LABELS
 UNPRICED_NEUTRAL = {"redflag_selectors", "cross_chain", "spoof_split", "share_grid", "poison_tiny", "poison_counterfeit",
                     "poison_batch", "poison_zero", "codehash_cluster", "full_balance_pull", "lookalike_contract",
                     "c2_config_intel"}
@@ -133,12 +136,35 @@ def rollup(conn, seeds, labels, now=None):
                                    # web-research rules W1-W11
                                    vapp=set(), ghosts=set(), bfwd=set(), kept=False, tsp=set(), takeovers=set(),
                                    safe_app=set(), safe_pull=set(), sz=set(), a7702=False, a7702_c0=False, grid=False,
-                                   dd_strong=False, g=defaultdict(set), cf_children=set(),
-                                   tep=[], tcp=[], tmax=False, tpuller=False))
+                                   dd_strong=False, g=defaultdict(set), cf_children=set(), ghost_rep=set(),
+                                   tep=[], tcp=[], tmax=False, tpuller=False,
+                                   # tradeguard: guarded pulls, those judged trade / settlement, their types
+                                   g_pulls=0, g_trade=0, g_settle=0, trade_types=set()))
+    tv = tradeguard.load_verdicts(conn)
+    trade_legs = defaultdict(set)             # (chain, subject) -> {(tx, party)} pulls that were trades
+    g_txs = set()                             # (chain, subject, tx) of guarded pull evidence
+    child_txs = defaultdict(set)              # G8 / W1c: a child / ghost paid out in 2+ txs is not one-shot
+    for r in conn.execute("SELECT chain,tx,detail FROM evidence WHERE type IN ('counterfactual_forward','ghost_forward')"):
+        d = json.loads(r["detail"] or "{}")
+        c = d.get("child") or d.get("ghost")
+        if c:
+            child_txs[(r["chain"], c)].add(r["tx"])
     for r in conn.execute("SELECT chain,address,type,tx,ts,detail FROM evidence"):
         p = per[(r["chain"], r["address"])]
         d = json.loads(r["detail"] or "{}")
         t = r["type"]
+        if t in tradeguard.GUARDED:
+            g_txs.add((r["chain"], r["address"], r["tx"]))
+            p["g_pulls"] += 1
+            ps = tradeguard.parties(t, d)
+            ks = [tv.get((r["chain"], r["tx"], x)) for x in ps]
+            if ps and all(ks):            # every party got value back / an order protocol settled it: not a drain
+                p["g_trade" if "trade" in ks else "g_settle"] += 1
+                p["trade_types"].add(t)
+                trade_legs[(r["chain"], r["address"])] |= {(r["tx"], x) for x in ps}
+                if r["ts"]:
+                    p["ts"].append(r["ts"])
+                continue
         p["types"][t].append(r["tx"])
         if r["ts"]:
             p["ts"].append(r["ts"])
@@ -246,6 +272,8 @@ def rollup(conn, seeds, labels, now=None):
             p["dd_strong"] = p["dd_strong"] or d.get("strong", True)
         elif t == "ghost_forward":
             p["ghosts"].add(d.get("ghost"))
+            if len(child_txs[(r["chain"], d.get("ghost"))]) >= 2:
+                p["ghost_rep"].add(d.get("ghost"))
         elif t == "bait_forward":
             p["bfwd"].add(d.get("victim"))
             p["victims"].add(d.get("victim"))
@@ -274,7 +302,8 @@ def rollup(conn, seeds, labels, now=None):
             vs = set(vs) if isinstance(vs, list) else set()
             p["g"][t] |= vs
             if t == "counterfactual_forward":
-                p["cf_children"].add(d.get("child"))
+                if len(child_txs[(r["chain"], d.get("child"))]) < 2:
+                    p["cf_children"].add(d.get("child"))     # one-shot children only: an order wallet pays out often
             elif t in G_DRAIN_TYPES or t in ("zero_nonce_spender", "increase_allowance_eoa", "forwarder_7702", "many_funders"):
                 p["victims"] |= vs
             if t.startswith("poison_"):
@@ -286,6 +315,15 @@ def rollup(conn, seeds, labels, now=None):
         if t == "bait_payable" and d.get("claimer_shape"):
             p["claimer"] = True
 
+    if tv:                     # other victims of a judged tx have drains rows only (one evidence row per tx)
+        txs = {(c, a, tx) for (c, a), legs in trade_legs.items() for tx, _ in legs} | g_txs
+        for r in conn.execute("SELECT DISTINCT chain,drainer,tx,victim FROM drains"):
+            if (r["chain"], r["drainer"], r["tx"]) in txs and tv.get((r["chain"], r["tx"], r["victim"])):
+                trade_legs[(r["chain"], r["drainer"])].add((r["tx"], r["victim"]))
+    for (chain, addr), legs in trade_legs.items():   # a trade is never a drain: no victim, no USD loss
+        conn.executemany("DELETE FROM drains WHERE chain=? AND drainer=? AND tx=? AND victim=?",
+                         [(chain, addr, tx, v) for tx, v in legs])
+    settle_funded = tradeguard.settlement_funded(conn)
     dr = {}
     for r in conn.execute("SELECT chain,drainer,COUNT(*) n,COALESCE(SUM(usd),0) usd FROM drains GROUP BY chain,drainer"):
         dr[(r["chain"], r["drainer"])] = (r["n"], r["usd"])
@@ -441,7 +479,7 @@ def rollup(conn, seeds, labels, now=None):
             lb.add("deploy_drain" if p["dd_strong"] else "deploy_drain_weak")
         if p["ghosts"]:
             lb.add("ghost_forward")
-            if len(p["ghosts"]) >= 2:
+            if len(p["ghosts"] - p["ghost_rep"]) >= 2:
                 lb.add("ghost_forward_multi")      # code that existed only inside the tx moved tokens of 2+ addresses
         if p["bfwd"]:
             lb.add("bait_forward")
@@ -499,6 +537,12 @@ def rollup(conn, seeds, labels, now=None):
         n_dr, usd = dr.get((chain, addr), (0, 0.0))
         active = bool(victims) or n_dr > 0 or bool(ACTIVITY_TYPES & set(p["types"]))
         tier = assign_tier(lb, len(victims), active)
+        cap = trade_cap(p, lb, (chain, addr) in settle_funded)
+        if cap:
+            lb |= p["trade_types"] | {cap}
+            tier = "T3"                    # its "victims" got the other side of the trade back: not a drainer
+        if (chain, addr) in settle_funded:
+            lb.add(tradeguard.SETTLE_FUNDED)
         if not tier:
             continue
         wl = labels.get((chain, addr))
@@ -562,6 +606,21 @@ def rollup(conn, seeds, labels, now=None):
           r.get("code_class")) for r in rows])
     conn.commit()
     return rows
+
+
+def trade_cap(p, lb, funded_by_settlement=False):
+    """tradeguard subject cap: >= SUBJECT_TRADE_SHARE of the subject's guarded pulls were trades / settlements ->
+    fp_trade_returns (value went back) or fp_settlement (an order protocol settled them). A first funder that is a
+    settlement contract (fp_settlement_funded) is a weak signal: it caps only together with at least one judged trade.
+    Kit evidence (policy.STRONG) is never capped here."""
+    if lb & policy.STRONG:
+        return None
+    n, tr, st = p["g_pulls"], p["g_trade"], p["g_settle"]
+    if not n or not tr + st:
+        return None
+    if (tr + st) / n >= tradeguard.SUBJECT_TRADE_SHARE or funded_by_settlement:
+        return tradeguard.CAP_TRADE if tr >= st else tradeguard.CAP_SETTLE
+    return None
 
 
 def g_post(conn, rows, per, labels):
@@ -649,6 +708,8 @@ def _add_subject(rows, by_key, chain, addr, label_set, tier, codes, extra_victim
         lb = set(r["labels"]) | label_set
         new = assign_tier(lb, r["victims"], True)
         r["labels"] = sorted(lb)
+        if lb & ANY_CAP:
+            new = None                     # capped own evidence: W12 / W13 never re-raise it from its WEAK labels
         if new and TIER_RANK[new] < TIER_RANK[r["tier"]]:
             r["tier"] = new
         r["score"] = max(r["score"], score_of(lb, r["victims"], r["usd"], True))
@@ -780,7 +841,9 @@ def clusters(conn, rows, labels=None, allow=None):
         wallets = sorted(w for (c, w), m in shared.items() if c == chain and (c, m[0]["drainer"]) in parent
                          and find((c, m[0]["drainer"])) == root)
         cid = "op_" + hashlib.sha256(f"{chain}:{wallets[0]}".encode()).hexdigest()[:10]
-        best = min(TIER_RANK[own[k]] for k in members)
+        # a member whose own evidence was capped (service shape, trades, weak-only...) lends no tier, even when a
+        # later step (W12 / W13) re-raised it before this ran
+        best = min([TIER_RANK[own[k]] for k in members if not set(flagged[k]["labels"]) & ANY_CAP] or [3])
         for k in members:
             r = flagged[k]
             r["cluster"] = cid

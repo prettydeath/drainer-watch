@@ -242,15 +242,18 @@ class Rpc:
                         self.errors += 1
                         log.warning("%s: receipts for block %s unavailable (%s); skipping block", self.chain, n, why)
                         continue
-                lg, mt = split_receipts(r)
+                lg, mt = split_receipts(r, self.chain)
                 logs += lg
                 meta.update(mt)
             yield a, hi, logs, meta
             a = hi + 1
 
 
-def split_receipts(receipts):
-    """Block receipts -> (logs filtered to LOG_TOPICS + EXTRA_TOPICS (web-research rules W5-W10), txmeta)."""
+def split_receipts(receipts, chain=None):
+    """Block receipts -> (logs filtered to LOG_TOPICS + EXTRA_TOPICS (web-research rules W5-W10), txmeta).
+    txmeta[tx]["tg"] (only when non-empty): known settlement protocols that emitted logs and WETH Deposit / Withdrawal
+    events of the tx, read from ALL its logs before the topic filter (tradeguard.receipt_extras; chain None = eth)."""
+    from .tradeguard import receipt_extras
     topics = set(LOG_TOPICS) | set(EXTRA_TOPICS)
     logs, meta = [], {}
     for rc in receipts:
@@ -258,6 +261,9 @@ def split_receipts(receipts):
         meta[h] = {"from": (rc.get("from") or "").lower(), "to": (rc.get("to") or "").lower() or None,
                    "block": hx(rc.get("blockNumber")), "created": (rc.get("contractAddress") or "").lower() or None,
                    "status": hx(rc.get("status"), 1), "nlogs": len(rc.get("logs") or [])}
+        tg = receipt_extras(chain or "eth", rc.get("logs"))
+        if tg:
+            meta[h]["tg"] = tg
         for lg in rc.get("logs") or []:
             t = lg.get("topics") or []
             if t and t[0] in topics and not lg.get("removed"):

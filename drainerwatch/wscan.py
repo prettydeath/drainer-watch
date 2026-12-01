@@ -4,7 +4,7 @@ scan.eth_block_pass (W3 bait forwarding, W8a batch authorizations). Rollup-level
 import logging
 from collections import defaultdict
 
-from . import enrich, wrules
+from . import enrich, tradeguard, wrules
 from .constants import (AUTH_BATCH_MIN, BAIT_FORWARD_MAX_LOOKUPS, BAIT_FORWARD_MIN, CHAINS, DEPLOY_DRAIN_MAX_LOOKUPS,
                         LEGIT_7702_DELEGATES, MIN_USD, NFT_OPERATOR_WINDOW_SEC, POISON_MIN_LEGS, POISON_WINDOW_SEC,
                         STABLES, TAKEOVER_MAX_NEW_OWNER_NONCE, TAKEOVER_WINDOW_SEC, ZERO)
@@ -209,7 +209,11 @@ def ghost_forward(ctx, tr, ap, auth_txs):
     for to, c in zero:
         if ctx.code_hex.get(c) not in ("0x", "") or ctx.is_allowed(to):
             continue
-        legs = keep[(to, c)]
+        # an undeployed smart wallet / order wallet also "never sent a tx": it got the other side of the trade back in
+        # the same tx, or an order protocol settled it (tradeguard; DW-ETH-C555)
+        legs = [x for x in keep[(to, c)] if not tradeguard.scan_check(ctx, x["tx"], c, tr)]
+        if not legs:
+            continue
         det = dict(ghost=c, caller=ctx.txs[legs[0]["tx"]]["from"], tokens=sorted({x["token"] for x in legs}),
                    recipients=sorted({x["to"] for x in legs}),
                    amounts=[dict(token=x["token"], amount=fmt_amount(x["value"], ctx.tokens.get(x["token"])[1]))
