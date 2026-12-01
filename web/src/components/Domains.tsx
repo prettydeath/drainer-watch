@@ -2,6 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { PIVOT_SOURCE, SOURCE_NAME, asName, defang, domainsCSV, foundByUs, looksLikeIp, matchesQuery, normalizeQuery, searchIndex, urlscanHref } from '@/lib/domains'
 import { ago, fmtDay, fmtInt, fmtStamp, mid, pl } from '@/lib/format'
 import { t } from '@/i18n/core'
+import type { Key } from '@/i18n/en'
 import { tr } from '@/i18n/react'
 import type { Case, Model } from '@/lib/model'
 import type { DomainArchive, DomainCluster, DomainRow } from '@/lib/types'
@@ -65,8 +66,7 @@ export function PivotNote({ r }: { r: DomainRow }) {
     : (seed ? t('dm.sameKit', { d: defang(seed) }) : t('dm.sameKitAny'))) : ''
   if (!ours && !p) return null
   return (
-    <span className="sub dom-pivot" data-pivot={p?.via || 'source'}>
-      {ours ? <span className="badge-ours" title={t('dm.foundTitle')}>{t('dm.foundBadge')}</span> : null}
+    <span className="sub dom-pivot" data-pivot={p?.via || 'source'} title={ours ? t('dm.foundTitle') : undefined}>
       {how ? <span className="dom-pivot-how">{how}</span> : null}
     </span>
   )
@@ -90,7 +90,7 @@ export function UrlscanLink({ url }: { url: string | null | undefined }) {
   return href ? <a className="txlink" href={href} target="_blank" rel="noopener noreferrer">urlscan ↗</a> : <span className="muted">{t('dm.noScan')}</span>
 }
 
-const SHOWN_IPS = 4
+const SHOWN_IPS = 2
 /** Team Cymru gives a bare number, urlscan 'AS13335': always show 'AS…' */
 const asLabel = (a: string | null | undefined) => (a ? (/^\d+$/.test(a) ? 'AS' + a : a) : a)
 const where = (asn: string | null | undefined, ...p: (string | null | undefined)[]) => [asLabel(asn), ...p].filter(Boolean).join(' · ')
@@ -103,7 +103,7 @@ export function ResolvesTo({ r }: { r: DomainRow }) {
   const past = (d?.ips || []).filter(i => i.past)
   const usIp = u?.ip || null
   const extra = u ? where(u.asn, asName(u.asnname, u.country), u.country) : ''
-  const urlscanLine = u && usIp && !(d?.status === 'ok' && cur.some(i => i.ip === usIp))
+  const urlscanLine = u && usIp && !r.shared_host && !(d?.status === 'ok' && cur.some(i => i.ip === usIp))
     ? <span className="sub">{tr('dm.urlscanSaw', { ip: <span className="mono small">{usIp}</span> })}{extra ? ' · ' + extra : ''}</span> : null
   return (
     <>
@@ -111,12 +111,10 @@ export function ResolvesTo({ r }: { r: DomainRow }) {
       {d?.status === 'nxdomain' ? <span className="muted">NXDOMAIN</span> : null}
       {d?.status === 'noanswer' ? <span className="muted">{t('dm.noA')}</span> : null}
       {d?.status === 'error' ? <span className="muted">{t('dm.lookupFailed')}</span> : null}
-      {d?.status === 'ok' ? cur.slice(0, SHOWN_IPS).map(i => (
-        <div key={i.ip} className="dnsip"><span className="mono small">{i.ip}</span><span className="sub">{where(i.asn, asName(i.asname, i.cc), i.cc) || t('dm.noAsn')}</span></div>
-      )) : null}
-      {cur.length > SHOWN_IPS ? <span className="sub">{t('dm.moreIps', { n: cur.length - SHOWN_IPS })}</span> : null}
+      {d?.status === 'ok' ? <span className="mono small dnsips" title={cur.map(i => i.ip).join(', ')}>{cur.slice(0, SHOWN_IPS).map(i => i.ip).join(', ')}{cur.length > SHOWN_IPS ? ' ' + t('dm.moreIps', { n: cur.length - SHOWN_IPS }) : ''}</span> : null}
+      {d?.status === 'ok' ? <span className="sub">{[...new Set(cur.map(i => where(i.asn, asName(i.asname, i.cc), i.cc)).filter(Boolean))].join('; ') || t('dm.noAsn')}</span> : null}
       {d?.cname ? <span className="sub" title={t('dm.cnameTitle')}>{tr('dm.via', { c: <span className="mono">{defang(d.cname)}</span> })}</span> : null}
-      {r.shared_host ? <span className="sub" data-shared-host>{t('dm.shared', { p: r.shared_platform })}</span> : null}
+      {r.shared_host ? <span className="sub" data-shared-host title={t('dm.shared', { p: r.shared_platform })}>{t('dm.sharedShort', { p: r.shared_platform })}</span> : null}
       {past.length ? <span className="sub" data-past-ips>{t('dm.before', { ips: past.slice(0, 3).map(i => i.ip).join(', ') + (past.length > 3 ? ` +${past.length - 3}` : '') })}</span> : null}
       {d ? urlscanLine : null}
     </>
@@ -203,17 +201,25 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
     <section className="sect" id="domains">
       {head}
       <div className="card card-pad frz">
-        <p className="frz-lead">
-          {tr('dm.lead', { n24: <b className="num" data-dom-24h>{fmtInt(dt.new_24h)}</b>, n7: <b className="num" data-dom-7d>{fmtInt(dt.new_7d)}</b> })}
-          {' '}{t('dm.listed', { n: dt.listed })}{dt.linked ? tr('dm.linked', { n: <b className="num">{fmtInt(dt.linked)}</b> }) : t('dm.noneLinked')}
-          {dt.discovered ? <>{' '}{tr('dm.leadFound', { n: <b className="num" data-dom-found>{fmtInt(dt.discovered)}</b> })}</> : null}
-          {dt.alive != null ? <>{dt.discovered ? '' : ' '}{tr('dm.leadAlive', { n: <b className="num" data-dom-alive>{fmtInt(dt.alive)}</b> })}</> : null}
-        </p>
+        <dl className="dom-stats">
+          {([
+            ['dm.st24', dt.new_24h, 'data-dom-24h'],
+            ['dm.st7', dt.new_7d, 'data-dom-7d'],
+            ...(dt.discovered != null ? [['dm.stFound', dt.discovered, 'data-dom-found']] : []),
+            ...(dt.alive != null ? [['dm.stAlive', dt.alive, 'data-dom-alive']] : []),
+            ...(dt.archived != null ? [['dm.stArchived', dt.archived, 'data-dom-archived']] : []),
+            ...(dt.archive_blocked ? [['dm.stBlocked', dt.archive_blocked, 'data-dom-blocked']] : []),
+            ['dm.stLinked', dt.linked, 'data-dom-linked'],
+            ['dm.stTotal', dt.listed, 'data-dom-total'],
+          ] as [Key, number, string][]).map(([k, v, attr]) => (
+            <div key={k}><dt>{t(k)}</dt><dd className="num" {...{ [attr]: '' }}>{fmtInt(v || 0)}</dd></div>
+          ))}
+        </dl>
         {dt.top_asn?.length ? (
-          <p className="frz-lead small" data-top-asn>{t('dm.topAsn', { list: dt.top_asn.map(a => `${asLabel(a.asn)} ${asName(a.asname, a.cc) || ''} (${a.n})`.replace('  ', ' ')).join(', ') })}</p>
+          <p className="dom-line" data-top-asn><span className="muted">{t('dm.hostLine')}</span> {dt.top_asn.map(a => `${asLabel(a.asn)}${asName(a.asname, a.cc) ? ' ' + asName(a.asname, a.cc) : ''} (${a.n})`).join(' · ')}</p>
         ) : null}
         {dt.shared_hosts?.length ? (
-          <p className="frz-lead small" data-shared-hosts>{t('dm.sharedHosts', { list: dt.shared_hosts.map(h => `${h.platform} (${h.n})`).join(', ') })}</p>
+          <p className="dom-line" data-shared-hosts><span className="muted">{t('dm.sharedLine')}</span> {dt.shared_hosts.map(h => `${h.platform} (${h.n})`).join(' · ')}</p>
         ) : null}
         <div className="filters an-filters" role="group" aria-label={t('dm.filterAria')}>
           <input className="search dom-search" type="search" value={q} onChange={e => { setQ(e.target.value); setN(PAGE) }} aria-label={t('dm.searchAria')}
@@ -298,10 +304,13 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
           </div>
         ) : null}
         {dt.clusters?.length ? <Clusters clusters={dt.clusters} onShow={showCluster} now={model.now} /> : null}
-        <p className="note-row"><span>{rows.length ? t('dm.onlyNewest', { domains: pl('n.newestDomain', rows.length) }) : null}{t('dm.note', {
-          n: dt.baseline,
-          archived: (dt.archived ? t('dm.archivedN', { n: dt.archived }) : '') + (dt.archive_blocked ? t('dm.blockedN', { n: dt.archive_blocked }) : ''),
-        })}{dt.discovered != null ? t('dm.notePivot') : ''}</span></p>
+        <ul className="dom-notes">
+          <li>{rows.length ? t('dm.onlyNewest', { domains: pl('n.newestDomain', rows.length) }) : null}{t('dm.nFirst', { n: fmtInt(dt.baseline) })}</li>
+          {dt.discovered != null ? <li>{t('dm.nPivot')}</li> : null}
+          <li>{t('dm.nDns')}</li>
+          <li>{t('dm.nArchive')}</li>
+          <li>{t('dm.nLink')}</li>
+        </ul>
       </div>
     </section>
   )

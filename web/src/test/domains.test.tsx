@@ -69,17 +69,17 @@ describe('Drainer domains', () => {
     expect(link.href).toBe(RESULT)
     expect(link.rel).toContain('noopener')
     expect(within(sec).getAllByText('AS13335 · CLOUDFLARENET - Cloudflare, Inc. · US').length).toBeGreaterThan(0)   // trailing ", US" dropped
-    expect(within(sec).getByText('188.114.97.4')).toBeTruthy()
+    expect(sec.textContent).toContain('188.114.97.3, 188.114.97.4')
     expect(sec.textContent).toContain('before: 9.9.9.9')
     expect(sec.textContent).toContain('via edge[.]cdn[.]example')
     expect(within(sec).getByText('NXDOMAIN')).toBeTruthy()
     expect(sec.textContent).toContain('before: 1.1.1.1')
     expect(within(sec).getByText('no A record')).toBeTruthy()
-    expect(sec.querySelector('[data-shared-host]')!.textContent).toContain('shared host (pages.dev)')
+    expect(sec.querySelector('[data-shared-host]')!.textContent).toContain('shared host: pages.dev')
     expect(sec.textContent).toContain('urlscan saw 5.5.5.5')                         // urlscan IP differs from DNS
-    expect(sec.querySelector('[data-top-asn]')!.textContent).toBe('Most new domains resolve to: AS13335 CLOUDFLARENET - Cloudflare, Inc. (41), AS24940 HETZNER-AS (3).')
+    expect(sec.querySelector('[data-top-asn]')!.textContent).toBe('Hosting of new domains: AS13335 CLOUDFLARENET - Cloudflare, Inc. (41) · AS24940 HETZNER-AS (3)')
     expect(sec.querySelector('[data-shared-hosts]')!.textContent).toContain('pages.dev (12)')
-    expect(sec.textContent).toContain('never contacted')
+    expect(sec.textContent).toContain('ASNs from Team Cymru')
     expect(sec.querySelector('a[href*="188.114"]')).toBeNull()                       // IPs are text too
     expect(sec.textContent).not.toMatch(/\bT[123]\b/)                              // ratings are named, never coded
     fireEvent.click(within(sec).getByRole('button', { name: 'Tied to a tracked address' }))

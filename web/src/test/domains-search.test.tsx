@@ -227,6 +227,6 @@ describe('Wayback archive cell', () => {
     expect(sec.querySelector('[data-domain-row="hetz.example"] [data-archive="pending"]')!.textContent).toBe('archive pending')
     expect(sec.querySelector('[data-domain-row="x.pages.dev"] [data-archive="error"]')!.textContent).toBe('archive failed')
     expect(sec.textContent).toContain('text to copy, not a link')
-    expect(sec.textContent).toContain('1 have a capture so far')
+    expect(sec.querySelector('[data-dom-archived]')!.textContent).toBe('1')
   })
 })

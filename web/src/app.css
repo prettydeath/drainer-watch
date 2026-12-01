@@ -488,3 +488,14 @@ html[lang="uk"] .member .t { font-size: 12px; }
 .langsw button:focus-visible { outline: 2px solid var(--ring, var(--foreground)); outline-offset: -2px; }
 @media (max-width: 640px) { .mast .brand { padding-right: 128px; } .mast .tools { gap: 8px; } }
 @media print { .langsw { display: none; } }
+
+/* Domains tab: compact figures, hosting lines and the reading notes */
+.dom-stats { display: flex; flex-wrap: wrap; gap: 8px 26px; margin: 2px 0 12px; }
+.dom-stats > div { display: flex; flex-direction: column-reverse; min-width: 0; }
+.dom-stats dt { font-size: 12.5px; color: var(--muted-foreground); line-height: 1.3; }
+.dom-stats dd { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums lining-nums; }
+.dom-line { margin: 0 0 6px; font-size: 13.5px; line-height: 1.5; max-width: 110ch; overflow-wrap: anywhere; }
+.dom-line .muted { margin-right: 4px; }
+.dom-notes { margin: 10px 0 2px; padding: 10px 2px 0 18px; border-top: 1px solid var(--rule); font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); max-width: 120ch; }
+.dom-notes li { margin: 0 0 3px; }
+@media (max-width: 600px) { .dom-stats { gap: 8px 18px; } .dom-stats dd { font-size: 17px; } }

@@ -88,8 +88,9 @@ describe('pivot helpers', () => {
 describe('Domains tab with the kit pivot', () => {
   it('shows counts, the found-by-us badge and line, dims dead rows and filters', async () => {
     const sec = await open()
-    expect(sec.querySelector('.frz-lead')!.textContent).toContain('2 found by us, not in any blocklist.')
-    expect(sec.querySelector('.frz-lead')!.textContent).toContain('2 still resolve (alive).')
+    expect(sec.querySelector('[data-dom-found]')!.textContent).toBe('2')
+    expect(sec.querySelector('[data-dom-alive]')!.textContent).toBe('2')
+    expect(sec.querySelector('.dom-stats')!.textContent).toContain('found by us')
     const r0 = sec.querySelector('[data-domain-row="ours-alive.example"]') as HTMLElement
     expect(r0.textContent).toContain('found by us')
     expect(r0.textContent).toContain('same kit file as seed-kit[.]example')
@@ -110,7 +111,7 @@ describe('Domains tab with the kit pivot', () => {
     expect(rows()).toEqual(['ours-alive.example'])
     fireEvent.click(ours)
     expect(rows()).toEqual(['ours-alive.example', 'seed-kit.example'])
-    expect(sec.querySelector('.note-row')!.textContent).toContain('; 1 blocked the archive')
+    expect(sec.querySelector('[data-dom-blocked]')!.textContent).toBe('1')
   })
 
   it('lists clusters; picking one filters the table by its id', async () => {
@@ -149,11 +150,11 @@ describe('Domains tab with the kit pivot', () => {
   it('speaks Ukrainian', async () => {
     const sec = await open()
     fireEvent.click(screen.getByRole('button', { name: 'Українська' }))
-    await waitFor(() => expect(sec.querySelector('.frz-lead')!.textContent).toContain('Знайдено нами: 2'))
+    await waitFor(() => expect(sec.querySelector('.dom-stats')!.textContent).toContain('знайдено нами'))
     expect(screen.getByRole('button', { name: 'Знайдено нами (2)' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Лише живі (2)' })).toBeTruthy()
     expect(sec.textContent).toContain('Угруповання')
     expect(sec.textContent).toContain('сайт не пустив архів')
-    expect(sec.textContent).toContain('той самий файл набору, що й у seed-kit[.]example')
+    expect(sec.textContent).toContain('файл набору як у seed-kit[.]example')
   })
 })
