@@ -101,6 +101,19 @@ CREATE TABLE IF NOT EXISTS domain_links (         -- addresses on the scanned pa
     domain TEXT NOT NULL, chain TEXT NOT NULL, address TEXT NOT NULL, role TEXT, PRIMARY KEY (domain, chain, address)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_dlinks_addr ON domain_links(chain, address);
+CREATE TABLE IF NOT EXISTS domain_dns (          -- latest public DNS resolution of a domain (DoH); status ok|nxdomain|noanswer|error
+    domain TEXT PRIMARY KEY, resolved_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, cname TEXT
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS domain_ips (          -- every IP a domain resolved to; last_seen = latest resolve that still returned it
+    domain TEXT NOT NULL, ip TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (domain, ip)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_dips_ip ON domain_ips(ip);
+CREATE TABLE IF NOT EXISTS ip_asn (              -- Team Cymru origin lookup per IP (asn NULL = unrouted); re-checked after ASN_RECHECK_SEC
+    ip TEXT PRIMARY KEY, asn TEXT, prefix TEXT, cc TEXT, asname TEXT, checked_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS asn_names (           -- Team Cymru AS name per ASN
+    asn TEXT PRIMARY KEY, name TEXT, cc TEXT, checked_at INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS alerted (chain TEXT NOT NULL, address TEXT NOT NULL, tier TEXT, sent_at INTEGER,
     PRIMARY KEY (chain, address));
 """

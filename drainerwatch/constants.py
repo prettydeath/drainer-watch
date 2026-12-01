@@ -68,7 +68,20 @@ URLSCAN_PER_RUN = 15               # domains looked up per run (newest unchecked
 URLSCAN_TIME_BOX = 25              # seconds of urlscan.io traffic per run
 URLSCAN_PACE_SEC = 1.0
 URLSCAN_DOM_MAX_BYTES = 2 * 2 ** 20
-DOMAINS_TIME_BOX = 70              # whole domain step inside `finish` (feeds + urlscan)
+DNS_PER_RUN = 80                   # domains resolved per run (never-resolved newest first, then rechecks)
+DNS_TIME_BOX = 15                  # seconds of DNS-over-HTTPS traffic per run (resolve + ASN)
+DNS_WORKERS = 8
+DNS_RECHECK_SEC = 24 * 3600        # a resolved domain younger than DNS_RECENT_SEC is resolved again after this
+DNS_RECENT_SEC = 7 * 24 * 3600
+DNS_ERROR_RETRY_SEC = 3600         # a failed resolve is retried after this, 3 tries at most
+DNS_MAX_TRIES = 3
+ASN_RECHECK_SEC = 7 * 24 * 3600    # IP -> ASN (Team Cymru) is looked up again after this
+DOH_URLS = ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve")   # same JSON API; the second is the fallback
+# subdomains of these are free shared hosting: their DNS answer is the platform's, not the operator's
+SHARED_HOSTS = ("pages.dev", "workers.dev", "vercel.app", "netlify.app", "github.io", "web.app", "firebaseapp.com", "glitch.me",
+                "onrender.com", "herokuapp.com", "gitbook.io", "webflow.io", "framer.app", "wixsite.com", "weebly.com",
+                "blogspot.com", "ipfs.io", "dweb.link")
+DOMAINS_TIME_BOX = 85             # whole domain step inside `finish` (feeds + DNS + urlscan)
 MAX_DOMAINS_PUBLISHED = 300        # data.json `domains`
 ETHERSCAN_V2 = "https://api.etherscan.io/v2/api"
 COINGECKO = "https://api.coingecko.com/api/v3/simple/price"

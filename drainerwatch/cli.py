@@ -7,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import alerts, domains, enrich, exposure, famname, freeze, gaps, rollup, scan, seeds as seedmod
-from .constants import CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DOMAINS_TIME_BOX, WA_LOCAL_DEFAULT
+from .constants import CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DNS_PER_RUN, DOMAINS_TIME_BOX, URLSCAN_PER_RUN, WA_LOCAL_DEFAULT
 from .db import connect
 from .prices import Prices
 from .render import WEB_DIST, render_all
@@ -260,7 +260,7 @@ def cmd_render(a):
 
 def cmd_domains(a):
     conn = connect(Path(a.db) if a.db else None)
-    res = domains.run(conn, time_box=a.budget_sec, force=a.force, limit=a.limit)
+    res = domains.run(conn, time_box=a.budget_sec, force=a.force, limit=a.limit or URLSCAN_PER_RUN, dns_limit=a.limit or DNS_PER_RUN)
     n = lambda q: conn.execute(q).fetchone()[0]      # noqa: E731
     print(f"domains: {res}; listed {n('SELECT COUNT(*) FROM domains WHERE listed=1')}, non-baseline "
           f"{n('SELECT COUNT(*) FROM domains WHERE first_seen IS NOT NULL')}, urlscan scans {n('SELECT COUNT(*) FROM domain_scans WHERE uuid IS NOT NULL')}, "

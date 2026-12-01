@@ -100,7 +100,8 @@ flowchart LR
 3. **Rate.** The code classifier and the rating policy turn the evidence into Confirmed, Likely, Suspicious or address
    poisoning.
 4. **Domains.** Public phishing blocklists are diffed every 6 hours; urlscan.io's latest scan of each new domain gives its
-   hosting, and addresses on that page are matched against the ones already tracked.
+   hosting, and addresses on that page are matched against the ones already tracked. Each new domain is also resolved over public
+   DNS-over-HTTPS (Cloudflare, Google as fallback) and every IP gets its ASN from Team Cymru; the phishing site itself is never contacted.
 5. **Publish.** `render` writes `data.json`; `pages.yml` builds the web app in `web/` and deploys it next to the data.
    The full database and the large CSVs go to the `data-latest` release.
 
@@ -126,7 +127,8 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
 * Tokens without a price count as zero. Balances and allowances are snapshots with the time they were checked.
 * Phishing domains come from public blocklists (ScamSniffer, MetaMask) and urlscan.io, and are tied to an address only when
   that address appears on the page urlscan saw; many kits load it from a server, so links are sparse and a domain never changes a
-  rating. The people who run the phishing sites, and who they are, are out of scope. A deployer is never guessed.
+  rating. IPs and ASNs come from public DNS and Team Cymru, with history; a Cloudflare address means the real host is hidden behind
+  the proxy, and a domain on a free host (pages.dev, github.io, ...) resolves to the platform, not the operator. The people who run the phishing sites, and who they are, are out of scope. A deployer is never guessed.
 
 ## Run it yourself
 

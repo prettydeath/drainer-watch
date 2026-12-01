@@ -292,16 +292,17 @@ def test_run_never_raises(monkeypatch):
     assert out["feeds"] == {"scamsniffer": "failed", "metamask": "failed"} and out["urlscan"]["errors"] == 1
     monkeypatch.setattr(domains, "refresh_feeds", lambda *a, **k: 1 / 0)
     monkeypatch.setattr(domains, "urlscan_pass", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(domains, "dns_pass", lambda *a, **k: 1 / 0)
     assert domains.run(conn, time_box=60, now=NOW) == {}
 
 
 # ---------- render ----------
-DOMAIN_KEYS = {"domain", "sources", "first_seen", "urlscan", "linked"}
+DOMAIN_KEYS = {"domain", "sources", "first_seen", "urlscan", "linked", "dns", "shared_host", "shared_platform"}
 
 
 def test_empty_payload_shape():
     p = build_payload(db(), now=NOW)
-    assert p["domains"] == [] and p["domains_total"] == dict(listed=0, baseline=0, new_24h=0, new_7d=0, linked=0)
+    assert p["domains"] == [] and p["domains_total"] == dict(listed=0, baseline=0, new_24h=0, new_7d=0, linked=0, resolved=0, top_asn=[], shared_hosts=[])
 
 
 def test_render_domains_and_case_blocks(monkeypatch):
@@ -314,7 +315,7 @@ def test_render_domains_and_case_blocks(monkeypatch):
     net(monkeypatch, {SEARCH: Resp(200, fx("urlscan_search.json")), DOM: Resp(200, fx("dom_page.html"))})
     domains.urlscan_pass(conn, NOW, domains._clock() + 45, 1, "k")
     p = build_payload(conn, now=NOW)
-    assert p["domains_total"] == dict(listed=3, baseline=1, new_24h=1, new_7d=1, linked=1)
+    assert p["domains_total"] == dict(listed=3, baseline=1, new_24h=1, new_7d=1, linked=1, resolved=0, top_asn=[], shared_hosts=[])
     assert [d["domain"] for d in p["domains"]] == ["fresh-drain.xyz", "no-scan.example"]       # newest first, baseline never listed
     d = p["domains"][0]
     assert set(d) == DOMAIN_KEYS and d["sources"] == ["scamsniffer", "metamask"] and d["first_seen"] == iso(NOW - 3600)
@@ -336,3 +337,207 @@ def test_published_domains_are_capped(monkeypatch):
     monkeypatch.setattr(domains, "MAX_DOMAINS_PUBLISHED", 4)
     due(conn, *[f"d{i}.example" for i in range(9)])
     assert [d["domain"] for d in build_payload(conn, now=NOW)["domains"]] == [f"d{i}.example" for i in range(4)]
+
+
+# ---------- DNS + ASN ----------
+def ans(*rr, status=0):
+    return dict(Status=status, Answer=[dict(name="x", type=t, TTL=60, data=d) for t, d in rr]) if rr else dict(Status=status)
+
+
+def cymru_origin(asn, cc="US"):
+    return ans((16, f'"{asn} | 1.2.3.0/24 | {cc} | arin | 2007-03-19"'))
+
+
+class Doh:
+    """_doh_http stand-in: (name, type) -> dict | Exception; first url = Cloudflare, second = Google."""
+
+    def __init__(self, table, cf_down=False):
+        self.table, self.cf_down, self.calls = table, cf_down, []
+
+    def __call__(self, url, params, timeout):
+        self.calls.append((url, params["name"], params["type"]))
+        if self.cf_down and "cloudflare" in url:
+            raise requests.ConnectionError("cf down")
+        r = self.table.get((params["name"], params["type"]), ans(status=3))
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+def doh(monkeypatch, table, **kw):
+    d = Doh(table, **kw)
+    monkeypatch.setattr(domains, "_doh_http", d)
+    return d
+
+
+def dns_run(conn, now=NOW, limit=80, box=45):
+    return domains.dns_pass(conn, now, domains._clock() + box, limit)
+
+
+EDGE = {("AS13335.asn.cymru.com", "TXT"): ans((16, '"13335 | US | arin | 2010-07-14 | CLOUDFLARENET - Cloudflare, Inc., US"')),
+        ("3.97.114.188.origin.asn.cymru.com", "TXT"): cymru_origin("13335")}
+
+
+def test_resolve_ok_cname_ipv6_and_asn(monkeypatch):
+    conn = db()
+    due(conn, "a.example")
+    v6 = "2606:4700::6810:84e5"
+    table = {("a.example", "A"): ans((5, "edge.cdn.example."), (5, "last.cdn.example."), (1, "188.114.97.3")),
+             ("a.example", "AAAA"): ans((28, v6)), **EDGE,
+             (domains._cymru_zone(v6), "TXT"): cymru_origin("13335")}
+    assert domains._cymru_zone(v6).endswith(".origin6.asn.cymru.com") and domains._cymru_zone(v6).startswith("5.e.4.8.")
+    doh(monkeypatch, table)
+    st = dns_run(conn)
+    assert (st["resolved"], st["nx"], st["errors"], st["asn_lookups"]) == (1, 0, 0, 3)          # 2 IPs + 1 AS name
+    r = conn.execute("SELECT * FROM domain_dns").fetchone()
+    assert (r["status"], r["cname"], r["tries"]) == ("ok", "last.cdn.example", 1)
+    assert sorted(x["ip"] for x in conn.execute("SELECT ip FROM domain_ips")) == ["188.114.97.3", v6]
+    a4 = conn.execute("SELECT * FROM ip_asn WHERE ip='188.114.97.3'").fetchone()
+    assert (a4["asn"], a4["cc"], a4["prefix"], a4["asname"]) == ("13335", "US", "1.2.3.0/24", "CLOUDFLARENET - Cloudflare, Inc., US")
+
+
+def test_nxdomain_noanswer_and_error(monkeypatch):
+    conn = db()
+    due(conn, "nx.example", "empty.example", "bad.example")
+    table = {("empty.example", "A"): ans(), ("empty.example", "AAAA"): ans(),
+             ("bad.example", "A"): ans(status=2), ("bad.example", "AAAA"): ans(status=2)}
+    doh(monkeypatch, table)
+    st = dns_run(conn)
+    got = {r["domain"]: r["status"] for r in conn.execute("SELECT domain,status FROM domain_dns")}
+    assert got == {"nx.example": "nxdomain", "empty.example": "noanswer", "bad.example": "error"}
+    assert (st["nx"], st["noanswer"], st["errors"], st["resolved"]) == (1, 1, 1, 0)
+
+
+def test_cloudflare_down_falls_back_to_google(monkeypatch):
+    conn = db()
+    due(conn, "a.example")
+    d = doh(monkeypatch, {("a.example", "A"): ans((1, "1.2.3.4"))}, cf_down=True)
+    assert dns_run(conn)["resolved"] == 1
+    assert any("dns.google" in c[0] for c in d.calls) and conn.execute("SELECT COUNT(*) FROM domain_ips").fetchone()[0] == 1
+
+
+def test_cymru_multiple_asns_first_wins_and_cache(monkeypatch):
+    conn = db()
+    due(conn, "a.example", "b.example")
+    table = {("a.example", "A"): ans((1, "9.9.9.9")), ("b.example", "A"): ans((1, "9.9.9.9")),
+             ("9.9.9.9.origin.asn.cymru.com", "TXT"): ans((16, '"64512 64513 | 9.9.9.0/24 | DE | ripencc | 2001-01-01"')),
+             ("AS64512.asn.cymru.com", "TXT"): ans((16, '"64512 | DE | ripencc | 2001-01-01 | EXAMPLE-AS Example GmbH, DE"'))}
+    d = doh(monkeypatch, table)
+    st = dns_run(conn)
+    assert tuple(conn.execute("SELECT asn,cc,asname FROM ip_asn").fetchone()) == ("64512", "DE", "EXAMPLE-AS Example GmbH, DE")
+    assert sum(1 for c in d.calls if c[2] == "TXT") == 2 and st["asn_lookups"] == 2        # one IP, one name: shared by both domains
+    n = len(d.calls)
+    dns_run(conn, NOW + 3 * 86400)                                                         # resolves again; ASN cached (< 7 d)
+    assert not any(c[1].endswith("cymru.com") for c in d.calls[n:])
+    dns_run(conn, NOW + 8 * 86400)                                                         # past the week: looked up again
+    assert any(c[1].endswith("cymru.com") for c in d.calls[n:])
+
+
+def test_unrouted_ip_has_no_asn(monkeypatch):
+    conn = db()
+    due(conn, "a.example")
+    doh(monkeypatch, {("a.example", "A"): ans((1, "10.0.0.1"))})
+    dns_run(conn)
+    r = conn.execute("SELECT asn,checked_at FROM ip_asn").fetchone()
+    assert r["asn"] is None and r["checked_at"] == NOW
+
+
+def test_ip_history_old_ip_becomes_past(monkeypatch):
+    conn = db()
+    due(conn, "a.example")
+    t = {("a.example", "A"): ans((1, "1.1.1.1"))}
+    doh(monkeypatch, t)
+    dns_run(conn)
+    t[("a.example", "A")] = ans((1, "2.2.2.2"), (1, "1.1.1.1"))
+    dns_run(conn, NOW + 25 * 3600)
+    t[("a.example", "A")] = ans((1, "2.2.2.2"))
+    dns_run(conn, NOW + 50 * 3600)
+    rows = {r["ip"]: (r["first_seen"], r["last_seen"]) for r in conn.execute("SELECT * FROM domain_ips")}
+    assert rows == {"1.1.1.1": (NOW, NOW + 25 * 3600), "2.2.2.2": (NOW + 25 * 3600, NOW + 50 * 3600)}
+    ips = build_payload(conn, now=NOW + 50 * 3600)["domains"][0]["dns"]["ips"]
+    assert [(i["ip"], i.get("past", False)) for i in ips] == [("2.2.2.2", False), ("1.1.1.1", True)]
+    t[("a.example", "A")] = ans(status=3)                                    # later NXDOMAIN: every IP is past
+    dns_run(conn, NOW + 80 * 3600)
+    dns = build_payload(conn, now=NOW + 80 * 3600)["domains"][0]["dns"]
+    assert dns["status"] == "nxdomain" and dns["ips"] and all(i["past"] for i in dns["ips"])
+
+
+def test_pick_order_and_recheck_windows():
+    conn = db()
+    due(conn, "old.example", "new.example", "mid.example", "err.example", "stale.example")
+    ft = {"old.example": NOW - 20 * 86400, "new.example": NOW - 100, "mid.example": NOW - 3600, "err.example": NOW - 5000,
+          "stale.example": NOW - 40 * 86400}
+    for d, f in ft.items():
+        conn.execute("UPDATE domains SET first_seen=? WHERE domain=?", (f, d))
+    assert domains.pick_dns(conn, 80, NOW) == ["new.example", "mid.example", "err.example", "old.example", "stale.example"]
+    assert domains.pick_dns(conn, 2, NOW) == ["new.example", "mid.example"]
+    ins = lambda d, st, at, tries=1: conn.execute("INSERT INTO domain_dns(domain,resolved_at,tries,status) VALUES(?,?,?,?)", (d, at, tries, st))  # noqa: E731
+    ins("new.example", "ok", NOW - 3600)                  # < 24 h: not due
+    ins("mid.example", "ok", NOW - 25 * 3600)             # recent + older than 24 h: due again
+    ins("old.example", "ok", NOW - 25 * 3600)             # first seen 20 d ago: resolved once, never again
+    ins("stale.example", "nxdomain", NOW - 99999)
+    ins("err.example", "error", NOW - 1800)               # failed < 1 h ago: wait
+    assert domains.pick_dns(conn, 80, NOW) == ["mid.example"]
+    conn.execute("UPDATE domain_dns SET resolved_at=? WHERE domain='err.example'", (NOW - 3700,))
+    assert domains.pick_dns(conn, 80, NOW) == ["mid.example", "err.example"]
+    conn.execute("UPDATE domain_dns SET tries=3 WHERE domain='err.example'")
+    assert domains.pick_dns(conn, 80, NOW) == ["mid.example"]                # three failures: given up
+
+
+def test_error_tries_count_and_reset(monkeypatch):
+    conn = db()
+    due(conn, "a.example")
+    t = {("a.example", "A"): ans(status=2), ("a.example", "AAAA"): ans(status=2)}
+    doh(monkeypatch, t)
+    dns_run(conn, NOW)
+    dns_run(conn, NOW + 3700)
+    assert conn.execute("SELECT tries FROM domain_dns").fetchone()[0] == 2
+    t[("a.example", "A")] = ans((1, "1.2.3.4"))
+    dns_run(conn, NOW + 8000)
+    assert tuple(conn.execute("SELECT status,tries FROM domain_dns").fetchone()) == ("ok", 1)
+
+
+def test_dns_time_box_stops(monkeypatch):
+    conn = db()
+    due(conn, *[f"d{i}.example" for i in range(5)])
+    doh(monkeypatch, {})
+    st = domains.dns_pass(conn, NOW, domains._clock() - 1)                   # box already spent
+    assert st["stopped"] == "time box reached" and conn.execute("SELECT COUNT(*) FROM domain_dns").fetchone()[0] == 0
+
+
+def test_payload_dns_top_asn_and_shared_hosts(monkeypatch):
+    conn = db()
+    due(conn, "a.example", "b.example", "x.pages.dev", "y.pages.dev", "nx.example")
+    table = {("a.example", "A"): ans((1, "188.114.97.3")), ("b.example", "A"): ans((1, "188.114.97.3")),
+             ("x.pages.dev", "A"): ans((1, "188.114.97.3")), ("y.pages.dev", "A"): ans((1, "188.114.97.3")), **EDGE}
+    doh(monkeypatch, table)
+    dns_run(conn)
+    p = build_payload(conn, now=NOW + 60)
+    by = {d["domain"]: d for d in p["domains"]}
+    a_ = by["a.example"]["dns"]
+    assert a_["status"] == "ok" and a_["cname"] is None and a_["resolved_at"] == iso(NOW)
+    assert a_["ips"] == [dict(ip="188.114.97.3", asn="AS13335", asname="CLOUDFLARENET - Cloudflare, Inc., US", cc="US",
+                              first_seen=iso(NOW), last_seen=iso(NOW))]
+    assert by["x.pages.dev"]["shared_host"] and by["x.pages.dev"]["shared_platform"] == "pages.dev"
+    assert not by["a.example"]["shared_host"] and by["a.example"]["shared_platform"] is None
+    assert by["nx.example"]["dns"]["status"] == "nxdomain" and by["nx.example"]["dns"]["ips"] == []
+    assert p["domains_total"]["resolved"] == 4
+    assert p["domains_total"]["top_asn"] == [dict(asn="AS13335", asname="CLOUDFLARENET - Cloudflare, Inc., US", cc="US", n=2)]   # shared hosts left out
+    assert p["domains_total"]["shared_hosts"] == [dict(platform="pages.dev", n=2)]
+    json.dumps(p)
+
+
+def test_shared_platform():
+    assert domains.shared_platform("x.pages.dev") == "pages.dev" and domains.shared_platform("a.b.github.io") == "github.io"
+    assert domains.shared_platform("pages.dev") is None and domains.shared_platform("notpages.dev") is None
+
+
+def test_payload_caps_ips_and_never_resolved_is_null():
+    conn = db()
+    due(conn, "a.example", "b.example")
+    conn.execute("INSERT INTO domain_dns(domain,resolved_at,tries,status) VALUES('a.example',?,1,'ok')", (NOW,))
+    for i in range(12):
+        conn.execute("INSERT INTO domain_ips VALUES('a.example',?,?,?)", (f"1.1.1.{i}", NOW - i, NOW if i < 2 else NOW - i))
+    by = {d["domain"]: d for d in build_payload(conn, now=NOW)["domains"]}
+    ips = by["a.example"]["dns"]["ips"]
+    assert len(ips) == 8 and [bool(i.get("past")) for i in ips[:3]] == [False, False, True] and by["b.example"]["dns"] is None

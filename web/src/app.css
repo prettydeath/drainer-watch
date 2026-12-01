@@ -446,3 +446,9 @@ svg.gantt { display: block; font-size: 11px; }
 /* phishing domains: shown as text, never as links */
 .dom-name { overflow-wrap: anywhere; }
 .domchip { display: block; text-align: left; padding: 1px 0; }
+.dnsip + .dnsip { margin-top: 3px; }
+@media (max-width: 400px) {
+  .tabs { gap: 4px; }
+  .tabl { font-size: 14.5px; padding: 5px 9px 6px; }
+  .tabl[aria-selected="true"] { padding: 4px 8px 8px; }
+}

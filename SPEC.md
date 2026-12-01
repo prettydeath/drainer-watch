@@ -40,6 +40,9 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
   If-Modified-Since kept in `meta`), plus keyless `urlscan.io/api/v1/search/?q=page.domain:<d>&size=1`
   (30 searches/min per IP; scans of the last 30 days). `URLSCAN_API_KEY` (optional, header `API-Key`, sent to urlscan.io
   only) is needed for the DOM text (`/dom/<uuid>/`): keyless it answers 403 "not logged in".
+  DNS: DoH JSON `https://cloudflare-dns.com/dns-query?name=<d>&type=A|AAAA` (`accept: application/dns-json`), fallback
+  `https://dns.google/resolve`; ASN via Team Cymru over the same DoH: `<reversed ip>.origin.asn.cymru.com` (v6: `origin6`, nibbles) TXT
+  and `AS<n>.asn.cymru.com` TXT. The phishing site is never contacted.
 - Prices: CoinGecko simple price (keyless) for ETH, BNB, TRX; stablecoins = 1.0. Other tokens: amount only, usd=null.
 
 ## Ingestion (per chain, incremental cursor in `meta`)
@@ -255,6 +258,10 @@ domains(domain PK,sources bitmask 1=scamsniffer 2=metamask,first_seen NULL|epoch
 domain_scans(domain PK,checked_at,tries,uuid NULL,scanned_at,ip,asn,asnname,country,title,url,other_addrs NULL)
   -- latest public urlscan scan; uuid NULL = urlscan had none (looked up twice at most); other_addrs = addresses on the
   -- page that are not ours, NULL when the DOM text was not available
+domain_dns(domain PK,resolved_at,tries,status ok|nxdomain|noanswer|error,cname) WITHOUT ROWID
+  -- latest DoH resolve; due: never resolved (newest first), first_seen < 7 d and resolved_at > 24 h old, error after 1 h (3 tries max)
+domain_ips(domain,ip,first_seen,last_seen, PRIMARY KEY(domain,ip))   -- history; current = last_seen equals domain_dns.resolved_at
+ip_asn(ip PK,asn NULL,prefix,cc,asname,checked_at) · asn_names(asn PK,name,cc,checked_at)   -- Team Cymru, re-checked after 7 d
 domain_links(domain,chain,address,role contract|payout|deployer, PRIMARY KEY(domain,chain,address))
   -- only addresses on the scanned page that already exist as a flagged contract, or as a payout wallet / deployer of a
   -- Confirmed / Likely drainer (service sweeps and poisoning excluded)
@@ -264,7 +271,7 @@ domain_links(domain,chain,address,role contract|payout|deployer, PRIMARY KEY(dom
 `drainerwatch run [--chains eth,bsc,base,tron] [--max-blocks N] [--budget-sec S] [--env-file F]` (scan + detect + render)
 `drainerwatch loop --interval 60` (for a Linux box) · `drainerwatch render` · `drainerwatch seeds`
 `drainerwatch domains [--db F] [--budget-sec S] [--limit N] [--force]` (domain feeds + urlscan; `finish` runs the same step inside its own
-sub-budget DOMAINS_TIME_BOX = 70 s, never longer than the budget left minus 20 s; failures are logged, never raised)
+sub-budget DOMAINS_TIME_BOX = 85 s (DNS pass: DNS_PER_RUN 80 domains, DNS_TIME_BOX 15 s, 8 worker threads; sqlite writes on the main thread), never longer than the budget left minus 20 s; failures are logged, never raised)
 `drainerwatch backtest --chain eth --from-block A --to-block B` (no cursor change)
 Alerts (alerts.py): Telegram if `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` set, on new Confirmed / Likely only; else no-op.
 
@@ -287,9 +294,15 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
                "urlscan": {"ip": "188.114.97.3", "asn": "AS13335", "asnname": "CLOUDFLARENET - Cloudflare, Inc., US", "country": "US",
                            "title": "…", "url": "https://claim-airdrop.xyz/", "result_url": "https://urlscan.io/result/<uuid>/",
                            "scanned_at": "2026-11-29T07:56:20Z"},          // null when urlscan has no scan
+               "dns": {"status": "ok|nxdomain|noanswer|error", "resolved_at": "…Z", "cname": "last CNAME target or null",
+                       "ips": [{"ip": "188.114.97.3", "asn": "AS13335", "asname": "CLOUDFLARENET - Cloudflare, Inc., US", "cc": "US",
+                                "first_seen": "…Z", "last_seen": "…Z", "past": true}]},   // dns null = never resolved; current IPs first, `past` = not in the latest answer, max 8
+               "shared_host": false, "shared_platform": null,    // true + "pages.dev" for subdomains of free hosts (SHARED_HOSTS)
                "linked": [{"chain": "eth", "address": "0x… (the case)", "tier": "T1", "via": "contract|payout|deployer",
                            "page_address": "0x… (only when via != contract)"}]}],
-  "domains_total": {"listed": 0, "baseline": 0, "new_24h": 0, "new_7d": 0, "linked": 0},
+  "domains_total": {"listed": 0, "baseline": 0, "new_24h": 0, "new_7d": 0, "linked": 0, "resolved": 0,
+                    "top_asn": [{"asn": "AS13335", "asname": "…", "cc": "US", "n": 0}],     // top 8 by distinct 7-day domains, shared hosts excluded
+                    "shared_hosts": [{"platform": "pages.dev", "n": 0}]},
   "contracts": [{"chain": "eth", "address": "0x…", "tier": "T1", "score": 90, "source": "detector|scamsniffer|local",
                  "family": "f_ab12cd or null", "family_name": "VerifyAccount / self-named \"X\" (not the real Y) / A/B contract / Unnamed code family ab12cd",
                  "family_name_source": "kit|contract_name|token_name|functions|hash", "labels": ["split_pull", "seed"], "first_seen": "", "last_seen": "",
@@ -347,7 +360,7 @@ Vite + React + TypeScript + Tailwind + shadcn/ui, Recharts v3 through the shadcn
 Source Serif 4 font is self-hosted (no runtime CDN). Built in CI (`pages.yml`: `npm ci && npm run build` in `web/`)
 and copied over `site/` next to `data.json`, which the app fetches at runtime (`base: './'`). Layout (approved
 design V7): money flow hero, kit radar, case files (Confirmed and Strong open, Suspect collapsed, paged), latest
-drains and exchanges, method and scan coverage; the Analytics tab ends with the drainer-domain table (defanged text with a copy button, never a link; CSV export; linked-case chips) and the case file gets a "Domains seen with this address" block when `domains` is present (the template.html fallback does not render domains) (lag and "not scanned yet / lost / filled" gap blocks per chain). `#chain:address` opens a
+drains and exchanges, method and scan coverage; the Domains tab (`#domains`) holds the drainer-domain table (Resolves-to column: IPs with ASN, NXDOMAIN, past IPs, shared-host note; top-ASN line) (defanged text with a copy button, never a link; CSV export; linked-case chips) and the case file gets a "Domains seen with this address" block when `domains` is present (the template.html fallback does not render domains) (lag and "not scanned yet / lost / filled" gap blocks per chain). `#chain:address` opens a
 case spread; the search covers every address and transaction in data.json. Label names and explanations come from
 `template.html` (`web/scripts/vocab.mjs` at build time), so new labels are named in one place.
 Motion is limited to flow particles, radar sweep, page turn and a one-time address scramble; all off under

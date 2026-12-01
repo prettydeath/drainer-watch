@@ -193,8 +193,21 @@ export interface DomainScan {
   ip: string | null; asn: string | null; asnname: string | null; country: string | null; title: string | null
   url: string | null; result_url: string | null; scanned_at: string
 }
-export interface DomainRow { domain: string; sources: string[]; first_seen: string; urlscan: DomainScan | null; linked: DomainLink[] }
-export interface DomainsTotal { listed: number; baseline: number; new_24h: number; new_7d: number; linked: number }
+/** an IP a domain resolved to (public DNS-over-HTTPS) with its Team Cymru ASN; `past` = not in the latest answer */
+export interface DomainIp { ip: string; asn: string | null; asname: string | null; cc: string | null; first_seen: string; last_seen: string; past?: boolean }
+export interface DomainDns { status: 'ok' | 'nxdomain' | 'noanswer' | 'error'; resolved_at: string; cname: string | null; ips: DomainIp[] }
+export interface DomainRow {
+  domain: string; sources: string[]; first_seen: string; urlscan: DomainScan | null; linked: DomainLink[]
+  dns?: DomainDns | null
+  /** subdomain of a free hosting platform: its DNS answer is the platform's, not the operator's */
+  shared_host?: boolean; shared_platform?: string | null
+}
+export interface DomainsTotal {
+  listed: number; baseline: number; new_24h: number; new_7d: number; linked: number
+  resolved?: number
+  top_asn?: { asn: string; asname: string | null; cc: string | null; n: number }[]
+  shared_hosts?: { platform: string; n: number }[]
+}
 /** per case file: a domain whose page showed this address */
 export interface CaseDomain { domain: string; first_seen: string; result_url: string | null }
 

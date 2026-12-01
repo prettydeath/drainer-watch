@@ -10,7 +10,6 @@ import type { Case, Model } from '@/lib/model'
 import type { Freezable, Tier } from '@/lib/types'
 import { TIER_NAME, TIER_ORDER, chainLong, chainShort, famSourceNote, labelInfo, roleInfo } from '@/lib/vocab'
 import { Addr, download, tv, useMedia } from './shared'
-import { DrainerDomains } from './Domains'
 import { WalletLink, WalletNav } from './nav'
 
 const PAGE = 25
@@ -566,7 +565,6 @@ export default function Analytics({ model, onOpen }: { model: Model; onOpen: (c:
           </div>
         </div>
       </section>
-      <DrainerDomains model={model} onOpen={onOpen} />
     </div>
   )
 }

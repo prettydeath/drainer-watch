@@ -16,11 +16,13 @@ import { TIERS, TIER_NAME, TIER_ORDER } from '@/lib/vocab'
 
 const Kits = lazy(() => import('@/components/Kits'))
 const Analytics = lazy(() => import('@/components/Analytics'))
+const DrainerDomains = lazy(() => import('@/components/Domains').then(m => ({ default: m.DrainerDomains })))
 const CaseSpread = lazy(() => import('@/components/CaseSpread'))
 const WalletSpread = lazy(() => import('@/components/WalletSpread'))
 
 type Load = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ready'; model: Model }
 
+const TAB_NAME: Record<Tab, string> = { overview: 'Overview', analytics: 'Analytics', domains: 'Domains' }
 const parseHash = () => parseRoute(location.hash).caseRef
 
 export default function App({ data }: { data?: DataJson }) {
@@ -99,7 +101,7 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
   const close = useCallback(() => {
     setOpen(null)
     setWallet(null)
-    if (parseHash() || parseRoute(location.hash).walletRef) history.replaceState(null, '', location.pathname + location.search + (tab === 'analytics' ? '#analytics' : ''))
+    if (parseHash() || parseRoute(location.hash).walletRef) history.replaceState(null, '', location.pathname + location.search + (tab !== 'overview' ? '#' + tab : ''))
   }, [tab])
   const pickTab = useCallback((t: Tab) => (e: React.MouseEvent) => {
     e.preventDefault()
@@ -136,8 +138,8 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
         </div>
         <div className="tools"><button className="btn hide-sm" onClick={() => window.print()}>Print</button><ThemeToggle theme={theme} onToggle={toggle} /></div>
         <nav className="tabs" role="tablist" aria-label="Views">
-          {(['overview', 'analytics'] as Tab[]).map(t => (
-            <a key={t} id={'tab-' + t} href={'#' + t} role="tab" aria-selected={tab === t} aria-controls={'panel-' + t} className="tabl" onClick={pickTab(t)}>{t === 'overview' ? 'Overview' : 'Analytics'}</a>
+          {(['overview', 'analytics', 'domains'] as Tab[]).map(t => (
+            <a key={t} id={'tab-' + t} href={'#' + t} role="tab" aria-selected={tab === t} aria-controls={'panel-' + t} className="tabl" onClick={pickTab(t)}>{TAB_NAME[t]}</a>
           ))}
         </nav>
       </header>
@@ -146,6 +148,10 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
       {tab === 'analytics' ? (
         <main id="panel-analytics" role="tabpanel" aria-labelledby="tab-analytics">
           <Boundary what="analytics"><Suspense fallback={<p className="sect muted">Loading the analytics…</p>}><Analytics model={model} onOpen={openCase} /></Suspense></Boundary>
+        </main>
+      ) : tab === 'domains' ? (
+        <main id="panel-domains" role="tabpanel" aria-labelledby="tab-domains">
+          <Boundary what="domains"><Suspense fallback={<p className="sect muted">Loading the domains…</p>}><DrainerDomains model={model} onOpen={openCase} /></Suspense></Boundary>
         </main>
       ) : (
       <main id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">

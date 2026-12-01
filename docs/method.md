@@ -56,6 +56,13 @@ a phishing site is never opened, fetched or executed by us.
   with an API key (`URLSCAN_API_KEY`; keyless it answers 403, so without the key there are no links at all); kits often load the
   spender from their server after the page renders, so the DOM does not contain it; a link exists only if the address was already known
   when the page was checked; and a domain is looked up once, so addresses we flag later are not added to old domains.
+* **DNS and ASN.** Each run resolves up to 80 non-baseline domains (never-resolved newest first; then domains first seen in the last 7 days
+  again after 24 h; a failed lookup after 1 h, 3 tries at most) with A and AAAA queries over public DNS-over-HTTPS: Cloudflare, Google
+  when Cloudflare fails. Every IP a domain has returned is kept with first and last seen, so a moved site shows its earlier IPs.
+  Each IP is mapped to ASN, prefix and country by Team Cymru's DNS service (also over DoH; cached 7 days) and the AS name per ASN.
+  The phishing site itself is never contacted. Caveats: a Cloudflare address means the real host is hidden behind the proxy; a
+  subdomain of a free host (pages.dev, workers.dev, github.io, ...) resolves to the platform, so it is marked "shared host" and left out of the
+  top-ASN count. A domain that answers NXDOMAIN may simply be taken down already.
 * **Address search does not work keylessly.** Searching urlscan for a known drainer address returns nothing (the page-text and hash
   fields are plan-gated; 8 ScamSniffer addresses gave no hit), so there is no reverse lookup from an address to domains.
 
