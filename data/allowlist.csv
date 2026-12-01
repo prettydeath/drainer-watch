@@ -15,3 +15,4 @@ bsc,0x5567954cd026cebfe486062cb75848e0f1c12e58,RelayApprovalProxy (BscScan verif
 base,0x4857db576ee0e45f10525ec59527bfd10beec60b,Aerodrome Slipstream NonfungiblePositionManager (BaseScan verified; name Slipstream V3 Deposit / AERO-CL; CLFactory 0x9cb220581b91b0c83223012fe69688b92ad07a76)
 base,0x4a315e98d87c049b92e31a677a4dec63f4ef8f7f,Revert Lend V3Vault "Revert Lend Aero USDC" (BaseScan verified; lending vault over Slipstream positions)
 base,0x0000bc1c4fd15dd79029af8f5d77d68ae4490000,Flap LaunchPad Portal (BaseScan verified TransparentUpgradeableProxy; impl 0xb026738aba7cfed24e4cbff79b71e2d8c6f40565 "Portal" - entrypoint for the LaunchPad Protocol / The Flap Team; vanity addr)
+eth,0x0000000000000000000000000000000000000000,zero address (not a contract or wallet; EIP-7702 delegation reset artefact flagged as vanity_drainer/operator_wallet)
