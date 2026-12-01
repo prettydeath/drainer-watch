@@ -1,11 +1,11 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react'
-import { PIVOT_SOURCE, SOURCE_NAME, asName, defang, domainsCSV, foundByUs, looksLikeIp, matchesQuery, normalizeQuery, searchIndex, urlscanHref } from '@/lib/domains'
-import { ago, fmtDay, fmtInt, fmtStamp, mid, pl } from '@/lib/format'
+import { SOURCE_NAME, asName, defang, domainsCSV, foundByUs, isOurSource, looksLikeIp, matchesQuery, normalizeQuery, searchIndex, shortHash, urlscanHref } from '@/lib/domains'
+import { ago, fmtDay, fmtDec, fmtInt, fmtStamp, mid, pl } from '@/lib/format'
 import { t } from '@/i18n/core'
 import type { Key } from '@/i18n/en'
 import { tr } from '@/i18n/react'
 import type { Case, Model } from '@/lib/model'
-import type { DomainArchive, DomainCluster, DomainRow } from '@/lib/types'
+import type { DomainArchive, DomainCluster, DomainRow, KitFile, ProjectIdInfo, SourceStatus } from '@/lib/types'
 import { TIER_NAME, chainShort } from '@/lib/vocab'
 import { copyText, download } from './shared'
 
@@ -54,7 +54,7 @@ export function ArchiveNote({ a }: { a: DomainArchive | null | undefined }) {
 }
 
 /** source names for display; the kit pivot is not a blocklist */
-const sourceLabel = (s: string) => (s === PIVOT_SOURCE ? t('dm.foundBadge') : SOURCE_NAME[s] || s)
+const sourceLabel = (s: string) => (isOurSource(s) ? t('dm.foundBadge') : SOURCE_NAME[s] || s)
 
 /** "found by us" badge and how the kit pivot reached the domain (the seed domain defanged, never a link) */
 export function PivotNote({ r }: { r: DomainRow }) {
@@ -63,6 +63,7 @@ export function PivotNote({ r }: { r: DomainRow }) {
   const seed = p?.seed_domain && p.seed_domain !== r.domain ? p.seed_domain : null      // the seed's own row: no "same as itself"
   const how = p ? (p.via === 'project_id'
     ? (seed ? t('dm.sameProject', { d: defang(seed) }) : t('dm.sameProjectAny'))
+    : p.via === 'otx_pdns' ? (seed ? t('dm.samePdns', { d: defang(seed) }) : t('dm.samePdnsAny'))
     : (seed ? t('dm.sameKit', { d: defang(seed) }) : t('dm.sameKitAny'))) : ''
   if (!ours && !p) return null
   return (
@@ -151,6 +152,156 @@ export function Clusters({ clusters, onShow, now }: { clusters: DomainCluster[];
   )
 }
 
+const KIT_SHOWN = 10
+const fmtBytes = (n: number | null | undefined) =>
+  n == null ? '' : n >= 1048576 ? fmtDec(n / 1048576, 1) + ' MB' : n >= 1024 ? fmtInt(Math.round(n / 1024)) + ' KB' : fmtInt(n) + ' B'
+/** first – last seen as days; one day when both are the same */
+function SeenRange({ first, last }: { first: string; last: string }) {
+  if (!first && !last) return <span className="muted">—</span>
+  const a = first ? fmtDay(first) : '', b = last ? fmtDay(last) : ''
+  return <span title={[first && fmtStamp(first), last && fmtStamp(last)].filter(Boolean).join(' – ')}>{a && b && a !== b ? <>{a} –<br />{b}</> : a || b}</span>
+}
+
+/** A sha256 shortened to 12 hex (`0121eeca54c7…`) with a button that copies the full hash. Plain text, never a link. */
+export function HashText({ hash }: { hash: string }) {
+  return (
+    <span className="addr dom-hash"><span className="mono small" title={hash}>{shortHash(hash)}</span> <CopyText text={hash} label={t('dm.copyHash', { h: hash })} /></span>
+  )
+}
+
+/** Hosts a kit's pages contacted: defanged text, never links; the button copies the raw names. */
+function KitHosts({ hosts }: { hosts: KitFile['hosts'] }) {
+  if (!hosts.length) return <span className="muted">—</span>
+  return (
+    <span className="dom-hosts" title={t('dm.kfHostsTitle')}>
+      {hosts.map(h => <span key={h.host} className="mono small dom-host" title={t('dm.kfPages', { n: fmtInt(h.pages) })}>{defang(h.host)}</span>)}
+      <CopyText text={hosts.map(h => h.host).join('\n')} label={t('dm.copyHosts')} />
+    </span>
+  )
+}
+
+/** Qualified kit files (domains_total.kit_files, top 50 by domains): 10 shown, then more. */
+export function KitFiles({ files, onShow }: { files: KitFile[]; onShow: (id: string) => void }) {
+  const [n, setN] = useState(KIT_SHOWN)
+  const rows = useMemo(() => [...files].sort((a, b) => b.domains - a.domains), [files])
+  return (
+    <div className="dom-clusters dom-kits" data-dom-kits>
+      <h3 className="dom-cl-h">{t('dm.kfH')}</h3>
+      <p className="muted small">{t('dm.kfP')}</p>
+      <div className="rank-wrap">
+        <table className="ledger rank dom-ioc">
+          <thead><tr><th>{t('dm.kfThHash')}</th><th>{t('dm.kfThFile')}</th><th>{t('dm.kfThSeen')}</th><th>{t('dm.kfThDomains')}</th><th>{t('dm.clThId')}</th><th>{t('dm.kfThHosts')}</th></tr></thead>
+          <tbody>
+            {rows.slice(0, n).map(k => (
+              <tr key={k.sha256} data-kit-row={k.sha256}>
+                <td data-l={t('dm.kfThHash')}><HashText hash={k.sha256} /></td>
+                <td data-l={t('dm.kfThFile')} className="wrapc">{k.path ? <span className="mono small dom-path">{k.path}</span> : <span className="muted small">{t('dm.kfNoPath')}</span>}
+                  <span className="sub">{[fmtBytes(k.size), k.mime].filter(Boolean).join(' · ')}</span></td>
+                <td data-l={t('dm.kfThSeen')}><SeenRange first={k.first_seen} last={k.last_seen} /></td>
+                <td data-l={t('dm.kfThDomains')}>{t('dm.kfCounts', { n: fmtInt(k.domains), l: fmtInt(k.listed), f: fmtInt(k.discovered), a: fmtInt(k.alive) })}</td>
+                <td data-l={t('dm.clThId')}>{k.cluster ? <button type="button" className="linkbtn mono small" onClick={() => onShow(k.cluster!)} aria-label={t('dm.clShow', { id: k.cluster })}>{k.cluster}</button> : <span className="muted">—</span>}</td>
+                <td data-l={t('dm.kfThHosts')} className="wrapc"><KitHosts hosts={k.hosts} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > n ? <button className="btn more-btn" onClick={() => setN(x => x + KIT_SHOWN)}>{t('dm.moreOf', { k: Math.min(KIT_SHOWN, rows.length - n), m: rows.length - n })}</button> : null}
+    </div>
+  )
+}
+
+/** WalletConnect projectIds (domains_total.project_ids); an empty state when none was seen yet. */
+export function ProjectIds({ pids, onShow }: { pids: ProjectIdInfo[]; onShow: (id: string) => void }) {
+  const [n, setN] = useState(KIT_SHOWN)
+  return (
+    <div className="dom-clusters dom-pids" data-dom-pids>
+      <h3 className="dom-cl-h">{t('dm.pidH')}</h3>
+      {!pids.length ? <p className="muted small" data-pid-empty>{t('dm.pidEmpty')}</p> : <>
+        <p className="muted small">{t('dm.pidP')}</p>
+        <div className="rank-wrap">
+          <table className="ledger rank dom-ioc">
+            <thead><tr><th>{t('dm.pidThId')}</th><th>{t('dm.kfThDomains')}</th><th>{t('dm.kfThSeen')}</th><th>{t('dm.pidThWhere')}</th><th>{t('dm.clThId')}</th></tr></thead>
+            <tbody>
+              {pids.slice(0, n).map(p => (
+                <tr key={p.id} data-pid-row={p.id}>
+                  <td data-l={t('dm.pidThId')} className="wrapc"><span className="addr dom-pid"><span className="mono small">{p.id}</span> <CopyText text={p.id} label={t('dm.copyPid', { p: p.id })} /></span></td>
+                  <td data-l={t('dm.kfThDomains')}>{t('dm.kfCounts', { n: fmtInt(p.domains), l: fmtInt(p.listed), f: fmtInt(p.discovered), a: fmtInt(p.alive) })}</td>
+                  <td data-l={t('dm.kfThSeen')}><SeenRange first={p.first_seen} last={p.last_seen} /></td>
+                  <td data-l={t('dm.pidThWhere')}>{p.sources.map(s => (s === 'url' || s === 'dom' || s === 'kit_js' ? t(('dm.pidSrc.' + s) as 'dm.pidSrc.url') : s)).join(', ')}</td>
+                  <td data-l={t('dm.clThId')}>{p.cluster ? <button type="button" className="linkbtn mono small" onClick={() => onShow(p.cluster!)} aria-label={t('dm.clShow', { id: p.cluster })}>{p.cluster}</button> : <span className="muted">—</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {pids.length > n ? <button className="btn more-btn" onClick={() => setN(x => x + KIT_SHOWN)}>{t('dm.moreOf', { k: Math.min(KIT_SHOWN, pids.length - n), m: pids.length - n })}</button> : null}
+      </>}
+    </div>
+  )
+}
+
+/** Kit-file and projectId chips under a domain row: short text, the button copies the full value. */
+export function IdChips({ r }: { r: DomainRow }) {
+  const kits = r.kit_hashes || []
+  const pids = r.project_ids || []
+  if (!kits.length && !pids.length) return null
+  return (
+    <span className="sub dom-ids" data-dom-ids>
+      {kits.map(h => <span key={h} className="dom-idchip" data-kit-chip={h}><span className="muted">{t('dm.chipKit')}</span> <HashText hash={h} /></span>)}
+      {pids.map(p => <span key={p} className="dom-idchip" data-pid-chip={p}><span className="muted">projectId</span> <span className="addr"><span className="mono small" title={p}>{shortHash(p)}</span> <CopyText text={p} label={t('dm.copyPid', { p })} /></span></span>)}
+    </span>
+  )
+}
+
+/** Chainabuse chain names -> ours (only chains we track can open a case) */
+const CA_CHAIN: Record<string, string> = { ETH: 'eth', BINANCE: 'bsc', BASE: 'base', TRON: 'tron' }
+const cut = (s: string, n = 56) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+
+/** "Also reported" line: other sources that list the domain. Chainabuse addresses in full (mono); a tracked one opens its case. */
+export function AlsoLine({ r, model, onOpen }: { r: DomainRow; model: Model; onOpen: (c: Case) => void }) {
+  if (!r.also?.length) return null
+  return (
+    <span className="sub dom-also" data-dom-also>
+      <span className="muted">{t('dm.alsoH')}</span>
+      {r.also.map(a => {
+        const items = a.items || []
+        const shown = items.slice(0, 2)
+        return (
+          <span key={a.src} className="dom-also-src" data-also={a.src}>
+            <b>{SOURCE_NAME[a.src] || a.src}</b>{' '}
+            {a.src === 'chainabuse' ? <>
+              {t('dm.alsoReports', { n: fmtInt(a.n) })}
+              {(a.addresses || []).map(x => {
+                const c = CA_CHAIN[x.chain?.toUpperCase()] ? model.byKey.get(CA_CHAIN[x.chain.toUpperCase()] + ':' + x.address) : undefined
+                const label = <><span className="mono small dom-ca-addr">{x.address}</span> <span className="muted small">{x.chain}</span></>
+                return c ? <button key={x.chain + x.address} type="button" className="linkbtn small dom-ca" onClick={() => onOpen(c)} aria-label={t('dm.openCase', { a: x.address })}>{label}</button>
+                  : <span key={x.chain + x.address} className="dom-ca">{label}</span>
+              })}
+            </> : <>
+              {a.src === 'otx' && a.n > shown.length ? t('dm.alsoPulses', { n: fmtInt(a.n) }) + (shown.length ? ': ' : '') : ''}
+              {shown.map(i => <span key={i.id} className="dom-also-item" title={i.name}>{cut(i.name || i.id)}</span>)}
+              {a.src !== 'otx' && a.n > shown.length ? ' ' + t('dm.alsoMore', { n: fmtInt(a.n - shown.length) }) : ''}
+            </>}
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+/** last read of each intel source, or why it is not read */
+export function SourcesLine({ s, now }: { s: Record<string, SourceStatus>; now: number }) {
+  const parts = Object.entries(s).map(([k, v]) => {
+    const name = SOURCE_NAME[k] || k
+    if (v.status === 'no key') return t('dm.srcNoKey', { name })
+    if (v.status === 'failed') return t('dm.srcFailed', { name })
+    if (!v.at) return t('dm.srcNever', { name })
+    return t('dm.srcOk', { name, ago: ago(v.at, now), n: fmtInt(v.domains) })
+  })
+  return <span>{t('dm.nSources', { list: parts.join(' · ') })}</span>
+}
+
 /** Domains tab: newest domains from the public blocklists (data.json `domains`). Not a rating input. */
 export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Model; onOpen: (c: Case) => void; initialQuery?: string }) {
   const rows = model.data.domains
@@ -196,6 +347,7 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
   const head = <div className="sect-h"><h2>{t('dm.h')}</h2><p>{t('dm.p')}</p></div>
   if (!rows || !dt)
     return <section className="sect" id="domains">{head}<div className="card card-pad margin"><p className="empty">{t('dm.noData')}</p></div></section>
+  const iocs = dt.ioc_files && /^[\w.-]+$/.test(dt.ioc_files.csv) && /^[\w.-]+$/.test(dt.ioc_files.json) ? dt.ioc_files : null   // own files only
   const csv = () => download('drainer-domains-' + model.data.generated_at.slice(0, 10) + '.csv', domainsCSV(shown))
   return (
     <section className="sect" id="domains">
@@ -223,12 +375,16 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
         ) : null}
         <div className="filters an-filters" role="group" aria-label={t('dm.filterAria')}>
           <input className="search dom-search" type="search" value={q} onChange={e => { setQ(e.target.value); setN(PAGE) }} aria-label={t('dm.searchAria')}
-            placeholder={t('dm.searchPh')} autoComplete="off" spellCheck={false} />
+            placeholder={t('dm.searchPh')} title={t('dm.searchTitle')} autoComplete="off" spellCheck={false} />
           <button className="chipf" aria-pressed={linkedOnly} onClick={() => { setLinkedOnly(x => !x); setN(PAGE) }}>{t('dm.linkedOnly')}</button>
           {dt.discovered != null ? <button className="chipf" data-chip="ours" aria-pressed={oursOnly} onClick={() => { setOursOnly(x => !x); setN(PAGE) }}>{t('dm.foundOnly', { n: nOurs })}</button> : null}
           {dt.alive != null ? <button className="chipf" data-chip="alive" aria-pressed={aliveOnly} onClick={() => { setAliveOnly(x => !x); setN(PAGE) }}>{t('dm.aliveOnly', { n: nAlive })}</button> : null}
           <span className="muted small" data-dom-count>{t('dm.count', { k: shown.length, n: rows.length })}</span>
           <button className="btn csv" onClick={csv} disabled={!shown.length}>{t('dm.csv')}</button>
+          {iocs ? <span className="dom-iocdl" title={t('dm.iocTitle', { when: fmtStamp(iocs.generated_at) })}>
+            <a className="btn" data-ioc="csv" href={iocs.csv + '?v=' + encodeURIComponent(iocs.generated_at)} download>{t('dm.iocCsv')}</a>
+            <a className="btn" data-ioc="json" href={iocs.json + '?v=' + encodeURIComponent(iocs.generated_at)} download>{t('dm.iocJson')}</a>
+          </span> : null}
         </div>
         {shown.length ? (
           <div className="rank-wrap">
@@ -240,14 +396,14 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
                   return (
                     <tr key={r.domain} data-domain-row={r.domain} className={r.alive === false ? 'dom-dead' : undefined} title={r.alive === false ? t('dm.deadTitle') : undefined}>
                       <td className="who" data-l={t('dm.thDomain')}><DomainName domain={r.domain} />{u?.title ? <span className="sub" title={u.title}>{u.title.length > 60 ? u.title.slice(0, 59) + '…' : u.title}</span> : null}<PivotNote r={r} />
-                        {r.cluster ? <button type="button" className="linkbtn small dom-cl" onClick={() => showCluster(r.cluster!)} aria-label={t('dm.clShow', { id: r.cluster })}>{t('dm.inCluster', { id: r.cluster })}</button> : null}</td>
+                        {r.cluster ? <button type="button" className="linkbtn small dom-cl" onClick={() => showCluster(r.cluster!)} aria-label={t('dm.clShow', { id: r.cluster })}>{t('dm.inCluster', { id: r.cluster })}</button> : null}<IdChips r={r} /><AlsoLine r={r} model={model} onOpen={onOpen} /></td>
                       <td data-l={t('dm.thFirst')}><span title={fmtStamp(r.first_seen)}>{ago(r.first_seen, model.now)}</span><span className="sub">{fmtDay(r.first_seen)}</span></td>
                       <td data-l={t('dm.thListed')}>{r.sources.map(sourceLabel).join(', ')}</td>
                       <td data-l={t('dm.thResolves')} className="wrapc"><ResolvesTo r={r} /></td>
                       <td data-l={t('dm.thLinked')} className="wrapc">
                         {r.linked.length ? r.linked.map(l => {
                           const c = model.byKey.get(l.chain + ':' + l.address)
-                          const label = <>{TIER_NAME[l.tier]} <span className="mono">{mid(l.address, 6, 4)}</span> <span className="muted small">{chainShort(l.chain)}{l.via === 'contract' ? '' : t('dm.viaWallet', { via: t(('dm.via.' + l.via) as 'dm.via.payout') })}</span></>
+                          const label = <>{TIER_NAME[l.tier]} <span className="mono">{mid(l.address, 6, 4)}</span> <span className="muted small">{chainShort(l.chain)}{l.via === 'contract' ? '' : t('dm.viaWallet', { via: t(('dm.via.' + l.via) as 'dm.via.payout') })}{l.src === 'chainabuse' ? ' · ' + t('dm.inReport') : ''}</span></>
                           return c ? <button key={l.chain + l.address} className="linkbtn small domchip" onClick={() => onOpen(c)}>{label}</button> : <span key={l.chain + l.address} className="small domchip">{label}</span>
                         }) : <span className="muted">{t('dm.none')}</span>}
                       </td>
@@ -280,9 +436,9 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
                           {found.hits.map(h => (
                             <tr key={h.domain} data-index-row={h.domain} className={h.dns && h.dns !== 'ok' ? 'dom-dead' : undefined}>
                               <td className="who" data-l={t('dm.thDomain')}><DomainName domain={h.domain} />
-                                {h.pivot && h.sources.every(s => s === PIVOT_SOURCE) ? <span className="sub dom-pivot"><span className="badge-ours" title={t('dm.foundTitle')}>{t('dm.foundBadge')}</span></span> : null}</td>
+                                {h.pivot && h.sources.length && h.sources.every(isOurSource) ? <span className="sub dom-pivot"><span className="badge-ours" title={t('dm.foundTitle')}>{t('dm.foundBadge')}</span></span> : null}</td>
                               <td data-l={t('dm.thFirst')}>{h.first_seen ? <><span title={fmtStamp(h.first_seen)}>{ago(h.first_seen, model.now)}</span><span className="sub">{fmtDay(h.first_seen)}</span></> : <span className="muted">{t('dm.alreadyListed')}</span>}</td>
-                              <td data-l={t('dm.thListed')}>{h.sources.filter(x => x !== PIVOT_SOURCE).map(x => SOURCE_NAME[x] || x).join(', ')}
+                              <td data-l={t('dm.thListed')}>{h.sources.filter(x => !isOurSource(x)).map(x => SOURCE_NAME[x] || x).join(', ')}
                                 {h.listed === false ? <span className="sub muted" data-delisted>{t('dm.delisted')}</span> : null}</td>
                               {rich ? <>
                                 <td data-l={t('dm.thDns')} className="wrapc">
@@ -304,12 +460,15 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
           </div>
         ) : null}
         {dt.clusters?.length ? <Clusters clusters={dt.clusters} onShow={showCluster} now={model.now} /> : null}
+        {dt.kit_files?.length ? <KitFiles files={dt.kit_files} onShow={showCluster} /> : null}
+        {dt.project_ids ? <ProjectIds pids={dt.project_ids} onShow={showCluster} /> : null}
         <ul className="dom-notes">
           <li>{rows.length ? t('dm.onlyNewest', { domains: pl('n.newestDomain', rows.length) }) : null}{t('dm.nFirst', { n: fmtInt(dt.baseline) })}</li>
           {dt.discovered != null ? <li>{t('dm.nPivot')}</li> : null}
           <li>{t('dm.nDns')}</li>
           <li>{t('dm.nArchive')}</li>
           <li>{t('dm.nLink')}</li>
+          {dt.sources_status ? <li data-dom-sources>{t('dm.nAlso')} <SourcesLine s={dt.sources_status} now={model.now} /></li> : null}
         </ul>
       </div>
     </section>

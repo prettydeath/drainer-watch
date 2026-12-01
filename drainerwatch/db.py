@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS domain_scans (         -- latest public urlscan.io sc
     asnname TEXT, country TEXT, title TEXT, url TEXT, other_addrs INTEGER
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS domain_links (         -- addresses on the scanned page that are already in our data
-    domain TEXT NOT NULL, chain TEXT NOT NULL, address TEXT NOT NULL, role TEXT, PRIMARY KEY (domain, chain, address)
+    domain TEXT NOT NULL, chain TEXT NOT NULL, address TEXT NOT NULL, role TEXT, src TEXT, PRIMARY KEY (domain, chain, address)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_dlinks_addr ON domain_links(chain, address);
 CREATE TABLE IF NOT EXISTS domain_dns (          -- latest public DNS resolution of a domain (DoH); status ok|nxdomain|noanswer|error
@@ -121,18 +121,26 @@ CREATE TABLE IF NOT EXISTS domain_archive (      -- Wayback Machine capture of a
 -- kit pivot (pivot.py): files of known phishing pages -> urlscan hash search -> more domains; clusters by kit file / projectId
 CREATE TABLE IF NOT EXISTS scan_harvest (        -- one result-JSON read per urlscan scan; status ok|gone|error
     uuid TEXT PRIMARY KEY, domain TEXT NOT NULL, harvested_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL,
-    resources INTEGER
+    resources INTEGER, scanned_at INTEGER
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS scan_resources (      -- JS / HTML / wasm / JSON files a scanned page loaded (sha256 from urlscan)
     uuid TEXT NOT NULL, domain TEXT NOT NULL, hash TEXT NOT NULL, url_host TEXT, same_origin INTEGER, size INTEGER, mime TEXT,
-    candidate INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (uuid, hash)
+    candidate INTEGER NOT NULL DEFAULT 0, path TEXT, PRIMARY KEY (uuid, hash)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_sres_hash ON scan_resources(hash);
 CREATE INDEX IF NOT EXISTS ix_sres_domain ON scan_resources(domain);
 CREATE TABLE IF NOT EXISTS kit_hashes (          -- status pending|qualified|rejected|single; total = urlscan hits, listed = blocklisted result domains
     hash TEXT PRIMARY KEY, status TEXT NOT NULL, total INTEGER, distinct_n INTEGER, listed INTEGER, aged INTEGER, reason TEXT,
     searched_at INTEGER, tries INTEGER NOT NULL DEFAULT 0, first_domain TEXT, size INTEGER, mime TEXT, added_at INTEGER,
-    body_checked_at INTEGER, project_ids TEXT
+    body_checked_at INTEGER, project_ids TEXT, path TEXT, first_seen INTEGER, last_seen INTEGER
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS scan_hosts (          -- third-party hosts a harvested page contacted (not same-origin, not a CDN / library host)
+    uuid TEXT NOT NULL, domain TEXT NOT NULL, host TEXT NOT NULL, scanned_at INTEGER, PRIMARY KEY (uuid, host)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_shosts_host ON scan_hosts(host);
+CREATE TABLE IF NOT EXISTS kit_hosts (           -- per kit file: third-party hosts its pages contacted (likely drainer backends); pages = scans
+    hash TEXT NOT NULL, host TEXT NOT NULL, pages INTEGER NOT NULL DEFAULT 0, first_seen INTEGER, last_seen INTEGER,
+    PRIMARY KEY (hash, host)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS domain_pivots (       -- how a domain was reached: via kit_hash (value = sha256) or project_id
     domain TEXT NOT NULL, via TEXT NOT NULL, value TEXT NOT NULL, seed_domain TEXT, uuid TEXT, seen_at INTEGER,
@@ -140,9 +148,33 @@ CREATE TABLE IF NOT EXISTS domain_pivots (       -- how a domain was reached: vi
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_dpiv_value ON domain_pivots(value);
 CREATE TABLE IF NOT EXISTS domain_projectids (   -- WalletConnect / Reown projectId seen for a domain; source url|dom|kit_js
-    domain TEXT NOT NULL, project_id TEXT NOT NULL, source TEXT NOT NULL, seen_at INTEGER, PRIMARY KEY (domain, project_id, source)
+    domain TEXT NOT NULL, project_id TEXT NOT NULL, source TEXT NOT NULL, seen_at INTEGER, first_seen INTEGER,
+    PRIMARY KEY (domain, project_id, source)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_dpid_pid ON domain_projectids(project_id);
+-- other intel sources (intel_*.py): never deleted from
+CREATE TABLE IF NOT EXISTS intel_domains (       -- a domain as listed by an intel source: ref = OTX pulse id / ThreatFox IOC id / Chainabuse report id
+    domain TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, name TEXT, first_seen INTEGER, last_seen INTEGER,
+    PRIMARY KEY (domain, source, ref)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_idom_ref ON intel_domains(source, ref);
+CREATE TABLE IF NOT EXISTS intel_iocs (          -- IOCs of intel sources: type domain|url|sha256|md5|ip_port; name = malware / pulse name
+    source TEXT NOT NULL, type TEXT NOT NULL, value TEXT NOT NULL, ref TEXT, name TEXT, tags TEXT, confidence INTEGER, reporter TEXT,
+    first_seen INTEGER, last_seen INTEGER, PRIMARY KEY (source, type, value)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS otx_domain_info (     -- OTX indicator lookup of a published domain: pulse count + top 3 pulses (JSON)
+    domain TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, status TEXT NOT NULL, pulses INTEGER, top TEXT
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS otx_pdns_ips (        -- OTX passive-DNS lookup of an IP; status ok|shared|no_other|error
+    ip TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, status TEXT NOT NULL, hostnames INTEGER, added INTEGER, seed_domain TEXT
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS chainabuse_reports (  -- Chainabuse report (public API); created = report time
+    id TEXT PRIMARY KEY, created INTEGER, category TEXT, checked INTEGER, trusted INTEGER, fetched_at INTEGER
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS chainabuse_addrs (    -- (domain, chain, address) pairs of a report; '' when absent
+    report_id TEXT NOT NULL, domain TEXT NOT NULL, chain TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY (report_id, domain, chain, address)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_caddr_dom ON chainabuse_addrs(domain);
 CREATE TABLE IF NOT EXISTS alerted (chain TEXT NOT NULL, address TEXT NOT NULL, tier TEXT, sent_at INTEGER,
     PRIMARY KEY (chain, address));
 """
@@ -162,7 +194,14 @@ def connect(path=None):
                 "ALTER TABLE contracts ADD COLUMN contract_name TEXT",
                 "ALTER TABLE contracts ADD COLUMN category TEXT",          # 'poisoning' (policy.py) or NULL
                 "ALTER TABLE contracts ADD COLUMN code_class TEXT",        # codeclass.classify()
-                "ALTER TABLE tron_contracts ADD COLUMN abi TEXT"):         # ABI function names (getcontract)
+                "ALTER TABLE tron_contracts ADD COLUMN abi TEXT",          # ABI function names (getcontract)
+                "ALTER TABLE scan_resources ADD COLUMN path TEXT",         # kit IOCs: path part of the file URL (no host)
+                "ALTER TABLE scan_harvest ADD COLUMN scanned_at INTEGER",  # urlscan scan time of the harvested scan
+                "ALTER TABLE kit_hashes ADD COLUMN path TEXT",
+                "ALTER TABLE kit_hashes ADD COLUMN first_seen INTEGER",    # oldest / newest urlscan scan time seen with the file
+                "ALTER TABLE kit_hashes ADD COLUMN last_seen INTEGER",
+                "ALTER TABLE domain_projectids ADD COLUMN first_seen INTEGER",
+                "ALTER TABLE domain_links ADD COLUMN src TEXT"):           # NULL = address on the urlscan page; 'chainabuse' = in a report
         try:
             conn.execute(ddl)
         except sqlite3.OperationalError:

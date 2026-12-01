@@ -188,7 +188,11 @@ export interface WalletAgg {
 }
 
 /** phishing domain from the public blocklists (backend domains.py); never part of a rating */
-export interface DomainLink { chain: string; address: string; tier: Tier; via: 'contract' | 'payout' | 'deployer'; page_address?: string }
+export interface DomainLink {
+  chain: string; address: string; tier: Tier; via: 'contract' | 'payout' | 'deployer'; page_address?: string
+  /** 'chainabuse': the address is in a Chainabuse report of this domain (else it was on the urlscan page) */
+  src?: string
+}
 export interface DomainScan {
   ip: string | null; asn: string | null; asnname: string | null; country: string | null; title: string | null
   url: string | null; result_url: string | null; scanned_at: string
@@ -200,7 +204,7 @@ export interface DomainDns { status: 'ok' | 'nxdomain' | 'noanswer' | 'error'; r
 /** `blocked`: the site refused archive.org (cloaking); tried once more after a day */
 export interface DomainArchive { status: 'archived' | 'exists' | 'pending' | 'error' | 'blocked'; snapshot_ts: string; snapshot_url: string | null }
 /** how we reached a domain: the same kit file (sha256, shortened) or WalletConnect projectId as a seed domain */
-export interface DomainPivot { via: 'kit_hash' | 'project_id'; value_short: string; seed_domain: string | null }
+export interface DomainPivot { via: 'kit_hash' | 'project_id' | 'otx_pdns'; value_short: string; seed_domain: string | null }
 /** domains joined by a shared kit file or projectId (backend pivot.py) */
 export interface DomainCluster {
   id: string; domains: number; listed: number; discovered: number; hashes: number; project_ids: string[]; sample: string[]; last_seen: string
@@ -217,7 +221,39 @@ export interface DomainRow {
   pivot?: DomainPivot | null
   cluster?: string | null
   project_ids?: string[]
+  /** full sha256 of up to 3 qualified kit files this domain served (absent when none / in older data.json) */
+  kit_hashes?: string[]
+  /** other intel sources that list it (absent when none) */
+  also?: AlsoEntry[]
 }
+/** otx: pulses (n = pulse count); threatfox: IOCs (name = malware · tags); chainabuse: reports + reported addresses (max 3) */
+export interface AlsoEntry {
+  src: 'otx' | 'threatfox' | 'chainabuse' | string; n: number
+  items?: { id: string; name: string }[]
+  addresses?: { chain: string; address: string }[]
+}
+/** status of an intel source: status ok | partial | failed | no key | never; at = last good read */
+export interface SourceStatus { status: string; at: string; checked: string; domains: number }
+/** a qualified kit file (backend pivot.indicators): counts are our domains that served it */
+export interface KitFile {
+  sha256: string; size: number | null; mime: string | null
+  /** path part of the file URL only (never the host); null when the scan was stored before paths were kept */
+  path: string | null
+  /** urlscan scan times (ISO) or '' */
+  first_seen: string; last_seen: string
+  status: string; hits: number | null; result_domains: number | null
+  domains: number; listed: number; discovered: number; alive: number
+  cluster: string | null; seed_domain: string | null
+  /** third-party hosts its pages contacted (raw names: always shown defanged), pages = scans */
+  hosts: { host: string; pages: number }[]
+}
+/** a WalletConnect / Reown projectId seen on our domains; sources url | dom | kit_js */
+export interface ProjectIdInfo {
+  id: string; first_seen: string; last_seen: string; domains: number; listed: number; discovered: number; alive: number
+  sources: string[]; cluster: string | null
+}
+/** kit-iocs.csv / kit-iocs.json next to data.json (machine-readable, raw values) */
+export interface IocFiles { csv: string; json: string; generated_at: string; counts: Record<string, number> }
 export interface DomainsTotal {
   listed: number; baseline: number; new_24h: number; new_7d: number; linked: number
   resolved?: number
@@ -234,6 +270,13 @@ export interface DomainsTotal {
   /** domains whose site refused the Wayback Machine */
   archive_blocked?: number
   clusters?: DomainCluster[]
+  /** top 50 qualified kit files by domains; absent in older data.json */
+  kit_files?: KitFile[]
+  /** every projectId (max 200); absent in older data.json */
+  project_ids?: ProjectIdInfo[]
+  ioc_files?: IocFiles
+  /** otx / threatfox / chainabuse; absent in older data.json */
+  sources_status?: Record<string, SourceStatus>
   top_asn?: { asn: string; asname: string | null; cc: string | null; n: number }[]
   shared_hosts?: { platform: string; n: number }[]
 }

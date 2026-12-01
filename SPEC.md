@@ -46,6 +46,32 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
   DNS: DoH JSON `https://cloudflare-dns.com/dns-query?name=<d>&type=A|AAAA` (`accept: application/dns-json`), fallback
   `https://dns.google/resolve`; ASN via Team Cymru over the same DoH: `<reversed ip>.origin.asn.cymru.com` (v6: `origin6`, nibbles) TXT
   and `AS<n>.asn.cymru.com` TXT. The phishing site is never contacted.
+- Other intel sources (intel.py + one module each; every key optional: no key = the pass is skipped and data.json says "no key";
+  each pass has its own time box inside the domain step and its own cadence in meta, so most runs make no call; a key is sent only to
+  its own host and never logged, util.redact also hides the values of these env variables). Their domains are listing sources
+  (bits 8 otx, 16 threatfox, 32 chainabuse; part of FEED_BITS = "listed by someone else") but additive: they never delist;
+  the first complete read of a source is its baseline (first_seen NULL).
+  - AlienVault OTX (`OTX_API_KEY`, header `X-OTX-API-KEY`, otx.alienvault.com/api/v1, intel_otx.py, pass at most every 30 min,
+    OTX_TIME_BOX 20 s): curated pulse 6b0ddd395020f744ca731710 (PhishDestroy live 30 days, 6 pages of 2000, every 6 h) only marks
+    domains we already have (smoke 2026-12-01: 8146 domains, 966 already in ScamSniffer / MetaMask, the rest mostly general phishing),
+    its other domains keep an evidence row; `search/pulses?q=drainer` (in a pass of its own, every 6 h, ~12 s): pulses modified in
+    the last 30 days with "drain" in name / tags or by ANtiBondar554 (one pulse per crypto-phishing site), not phishdestroy's
+    monthly lists, at most 20, 2000 indicators each, unchanged ones not re-read: their domains are listed. FileHash-SHA256 ->
+    intel_iocs. Enrichment: `indicators/hostname/<d>/general` for 12 alive published domains per pass (ours first, weekly) ->
+    otx_domain_info. Passive-DNS pivot: `indicators/IPv4/<ip>/passive_dns` for 4 current IPv4 per pass (alive, ASN known and not in
+    PDNS_SKIP_ASNS, no shared-platform subdomain; weekly, a failed lookup after 6 h, 10 s per lookup): if <= 50 distinct hostnames
+    and >= 1 other is one of our listed domains, up to 20 hostnames seen on the IP in the last 30 days are added with bit 64
+    `otx_pdns` (found by us) + domain_pivots(via 'otx_pdns', value = IP, seed_domain).
+  - abuse.ch ThreatFox (`ABUSECH_AUTH_KEY`, header `Auth-Key`, POST threatfox-api.abuse.ch/api/v1/, intel_threatfox.py, hourly,
+    10 s): `taginfo` for crypto / drainer / wallet-drainer / cryptodrainer (limit 1000) + `get_iocs` days=1, kept when a tag or the
+    malware name contains "drain" (or tagged crypto + phishing). domain / url host -> domains; domain, url, ip:port, sha256, md5 ->
+    intel_iocs (malware, tags, confidence, reporter, ThreatFox first_seen). No drainer tag exists there (2026-12-01).
+  - Chainabuse (`CHAINABUSE_API_KEY`, HTTP Basic user = key, empty password, GET api.chainabuse.com/v0/reports, intel_chainabuse.py):
+    category PHISHING, orderByField CREATED_AT, perPage 50, `since` = newest report seen minus a day. A standard key has 10 calls a
+    month: at most CHAINABUSE_CALLS_PER_MONTH 9 a calendar month (env override for a partner key), spread to one every 30 d / 9,
+    never more often than 2 h. Report domains -> domains; (domain, chain, address) -> chainabuse_addrs; a reported address that is
+    already ours on the same chain (ETH->eth, BINANCE->bsc, BASE->base, TRON->tron; domains.known_addresses) gives every domain of the
+    report a domain_links row with src 'chainabuse'. Built from the public API reference; not run against the live API yet (no key).
 - Prices: CoinGecko simple price (keyless) for ETH, BNB, TRX; stablecoins = 1.0. Other tokens: amount only, usd=null.
 
 ## Ingestion (per chain, incremental cursor in `meta`)
@@ -287,12 +313,16 @@ domain_archive(domain PK,tries,checked_at,status archived|pending|error|exists|b
   -- 401/403 stop the pass and set meta wayback:cooldown_until = now + 1 h. WAYBACK_TIME_BOX 55 s. Keys: sent only to web.archive.org,
   -- never logged. run() result out['wayback'] = {checked, existing, saved, pending, submitted, errors, blocked, stopped}.
 -- kit pivot (pivot.py, URLSCAN_API_KEY only; only urlscan.io is called)
-scan_harvest(uuid PK,domain,harvested_at,tries,status ok|gone|error,resources)   -- one result-JSON read per scan uuid
-scan_resources(uuid,domain,hash sha256,url_host,same_origin,size,mime,candidate 0/1, PRIMARY KEY(uuid,hash))
+scan_harvest(uuid PK,domain,harvested_at,tries,status ok|gone|error,resources,scanned_at)   -- one result-JSON read per scan uuid;
+  -- scanned_at = urlscan task.time of the scan
+scan_resources(uuid,domain,hash sha256,url_host,same_origin,size,mime,candidate 0/1,path, PRIMARY KEY(uuid,hash))
+  -- path = URL path of the file only (no host, no query; 300 chars), NULL for rows stored before it was kept
   -- JS / HTML / wasm / JSON files of the page; candidate = at most PIVOT_HASHES_PER_SCAN 3 per scan: JS / HTML / wasm >= PIVOT_MIN_SIZE
   -- 4096 bytes, host not in PIVOT_CDN_HOSTS (libraries, CDNs, analytics, wallet SDKs, urlscan), path not /cdn-cgi/; largest JS first
 kit_hashes(hash PK,status pending|qualified|rejected|single,total,distinct_n,listed,aged,reason common|few listed,searched_at,tries,
-           first_domain,size,mime,added_at,body_checked_at,project_ids)
+           first_domain,size,mime,added_at,body_checked_at,project_ids,path,first_seen,last_seen)
+  -- path = first file path seen; first_seen / last_seen = oldest / newest urlscan scan time seen with the file (harvested
+  -- scans and hash-search results)
   -- GET /api/v1/search/?q=hash:<sha256>&size=1000 (re-search size 200). qualified: total <= PIVOT_MAX_TOTAL 3000 and listed >=
   -- PIVOT_MIN_LISTED 2 and listed / distinct >= PIVOT_MIN_LISTED_SHARE 0.2 (listed = result domains with a feed bit and listed=1);
   -- single: fewer than 2 distinct domains (searched once more after 3 d); rejected: never searched again; qualified: again after 24 h
@@ -300,13 +330,28 @@ domain_pivots(domain,via kit_hash|project_id,value,seed_domain,uuid,seen_at, PRI
   -- evidence. A result domain of a qualified file not in `domains` is inserted with bit 4, listed=1, first_seen = its oldest scan
   -- time in the results, its newest scan into domain_scans with tries=0; at most PIVOT_MAX_NEW_PER_HASH 1000 per search; never when
   -- page.apexDomainAgeDays > PIVOT_MAX_APEX_AGE_DAYS 365 (shared-host subdomains exempt); a delisted row is not re-listed
-domain_projectids(domain,project_id 32 hex,source url|dom|kit_js,seen_at, PRIMARY KEY(domain,project_id,source))
+domain_projectids(domain,project_id 32 hex,source url|dom|kit_js,seen_at,first_seen, PRIMARY KEY(domain,project_id,source))
+  -- seen_at = last run that saw it, first_seen = first (NULL on rows from before: seen_at is used)
+scan_hosts(uuid,domain,host,scanned_at, PRIMARY KEY(uuid,host))   -- third-party hosts a harvested page contacted (request URLs and
+  -- urlscan lists.domains): not the page's own host, not PIVOT_CDN_HOSTS / shared platforms
+kit_hosts(hash,host,pages,first_seen,last_seen, PRIMARY KEY(hash,host))   -- per kit file (candidate or known): hosts its pages
+  -- contacted, pages = scans. Often the drainer backend, sometimes the imitated brand's site. Stored and shown only (defanged), never
+  -- searched yet. Rows from before these tables: filled once from scan_resources.url_host (meta pivot:hosts_v1).
+  -- All kit tables are never deleted from (tests/test_pivot.py::test_no_code_deletes_domain_rows).
   -- WalletConnect projectId from request URLs (projectId=), DOM text and kit-file bodies (/responses/<sha256>/, text, 2 MB cap)
   -- Budget: PIVOT_SEARCHES_PER_RUN 2, PIVOT_SEARCHES_PER_DAY 150 spread over the UTC day, PIVOT_HARVEST_PER_RUN 3, PIVOT_BODIES_PER_RUN 2,
   -- PIVOT_TIME_BOX 20 s; no search while urlscan search remaining < PIVOT_SEARCH_DAY_RESERVE 50, no retrieve while < 3000.
   -- run() result out['pivot'] = {harvested, resources, hashes_searched, qualified, rejected, single, discovered, evidence,
   -- project_ids, bodies, errors, stopped, quota?}
-domain_links(domain,chain,address,role contract|payout|deployer, PRIMARY KEY(domain,chain,address))
+domain_links(domain,chain,address,role contract|payout|deployer,src, PRIMARY KEY(domain,chain,address))   -- src NULL = on the
+  -- urlscan page, 'chainabuse' = in a Chainabuse report of the domain
+intel_domains(domain,source otx|threatfox|chainabuse,ref,name,first_seen,last_seen, PK(domain,source,ref))   -- listing evidence:
+  -- ref = OTX pulse id / ThreatFox IOC id / Chainabuse report id, name = pulse name / malware + tags / category
+intel_iocs(source,type domain|url|sha256|md5|ip_port,value,ref,name,tags,confidence,reporter,first_seen,last_seen, PK(source,type,value))
+otx_domain_info(domain PK,checked_at,status ok|error,pulses,top JSON [{id,name}] max 3)
+otx_pdns_ips(ip PK,checked_at,status ok|shared|no_other|error,hostnames,added,seed_domain)
+chainabuse_reports(id PK,created,category,checked,trusted,fetched_at); chainabuse_addrs(report_id,domain,chain,address, PK all four)
+  -- '' when a part is absent. None of these tables is ever deleted from; none is read by policy.py / codeclass.py.
   -- only addresses on the scanned page that already exist as a flagged contract, or as a payout wallet / deployer of a
   -- Confirmed / Likely drainer (service sweeps and poisoning excluded)
 
@@ -347,18 +392,36 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
                "archive": {"status": "archived|exists|pending|error|blocked", "snapshot_ts": "…Z or empty", "snapshot_url": "https://web.archive.org/web/<ts>/https://<domain>/ or null"},   // null = not attempted; the URL is shown as text, never a link
                "alive": true,                                    // latest DNS answer ok
                "pivot": {"via": "kit_hash|project_id", "value_short": "12 hex", "seed_domain": "…"},   // null when the kit pivot never reached it
-               "cluster": "k_0123456789 | p_0123456789 | null", "project_ids": ["32 hex"]}],
+               "cluster": "k_0123456789 | p_0123456789 | null", "project_ids": ["32 hex"],
+               "kit_hashes": ["64 hex"],                           // up to 3 qualified kit files (widest first); absent when none
+               "also": [{"src": "otx", "n": 7, "items": [{"id": "pulse id", "name": "…"}]},          // other sources that list it,
+                        {"src": "threatfox", "n": 1, "items": [{"id": "ioc id", "name": "malware · tags"}]},   // max 3 items each;
+                        {"src": "chainabuse", "n": 2, "addresses": [{"chain": "ETH", "address": "…"}]}]}],   // absent when none
+               // sources may also hold "otx", "threatfox", "chainabuse" (lists) and "otx_pdns" (found by us, like urlscan_pivot);
+               // linked[].src = "chainabuse" when the link comes from a report
                // order: pivot-only domains first (up to MAX_DISCOVERED_PUBLISHED 150, newest first), then feed domains newest first,
                // MAX_DOMAINS_PUBLISHED 300 rows in all
   "domains_total": {"listed": 0, "baseline": 0, "new_24h": 0, "new_7d": 0, "linked": 0, "resolved": 0,
                     "archived": 0,                                        // domains with a Wayback capture of their own (status archived|exists), all listed domains
                     "index": {"file": "domains-index.txt", "count": 0, "generated_at": "…Z",
-                              "columns": ["domain", "first_seen", "sources", "listed", "dns", "ips", "asn", "archive", "cluster", "pivot"]},
+                              "columns": ["domain", "first_seen", "sources", "listed", "dns", "ips", "asn", "archive", "cluster", "pivot", "kits", "pids"]},
                     // every domain row (listed, delisted, found by us), sorted, tab-separated, no header; dns ok|nx|noanswer|error|empty,
-                    // ips = current, comma-joined, max 4; asn digits; archive yyyymmddhhmmss|blocked|empty; pivot 1|empty.
+                    // ips = current, comma-joined, max 4; asn digits; archive yyyymmddhhmmss|blocked|empty; pivot 1|empty;
+                    // kits = 12-hex prefixes of its qualified kit files (max 5), pids = its projectIds, both comma-joined.
                     // Columns are only appended; without `columns` the file has the first three. Absent when there is no domain.
                     "discovered": 0, "alive": 0, "archive_blocked": 0,
                     "clusters": [{"id": "k_…", "domains": 0, "listed": 0, "discovered": 0, "hashes": 0, "project_ids": [], "sample": ["…"], "last_seen": "…Z"}],   // top 20
+                    "kit_files": [{"sha256": "64 hex", "size": 0, "mime": "…", "path": "/assets/x.js or null", "first_seen": "…Z", "last_seen": "…Z",
+                                   "status": "qualified", "hits": 0, "result_domains": 0, "domains": 0, "listed": 0, "discovered": 0, "alive": 0,
+                                   "cluster": "k_… or null", "seed_domain": "…", "hosts": [{"host": "raw name", "pages": 0}]}],
+                    // top 50 qualified kit files by our domains (domains = ours that served it: listed = in a blocklist, discovered =
+                    // found by us, alive = DNS ok; hits / result_domains = urlscan's last search); hosts top 5, raw (the UI defangs)
+                    "project_ids": [{"id": "32 hex", "first_seen": "…Z", "last_seen": "…Z", "domains": 0, "listed": 0, "discovered": 0,
+                                     "alive": 0, "sources": ["url|dom|kit_js"], "cluster": "… or null"}],   // all, max 200
+                    "sources_status": {"otx": {"status": "ok|partial|failed|no key|never", "at": "last good read …Z or empty",
+                                               "checked": "…Z", "domains": 0}, "threatfox": {…}, "chainabuse": {…}},
+                    "ioc_files": {"csv": "kit-iocs.csv", "json": "kit-iocs.json", "generated_at": "…Z",
+                                  "counts": {"sha256": 0, "walletconnect_project_id": 0, "kit_host": 0}},   // absent when there is no IOC
                     "top_asn": [{"asn": "AS13335", "asname": "…", "cc": "US", "n": 0}],     // top 8 by distinct 7-day domains, shared hosts excluded
                     "shared_hosts": [{"platform": "pages.dev", "n": 0}]},
   "contracts": [{"chain": "eth", "address": "0x…", "tier": "T1", "score": 90, "source": "detector|scamsniffer|local",
@@ -411,6 +474,12 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
 `site/domains-index.txt` (written by render next to data.json when the domains table changed since the last write, signature in meta
 `domains_index:sig`; else kept, rewritten when missing): UTF-8, LF, one line per listed domain sorted by domain, `domain<TAB>first_seen ISO or empty (baseline)<TAB>sources comma names`;
 ~456k lines, ~15 MB raw / ~2.7 MB gzip. The page fetches it only on request. The Domains-tab CSV export gains a `wayback_snapshot` column.
+`site/kit-iocs.csv` and `site/kit-iocs.json` (render, next to data.json; rewritten only when the content changed, no timestamp inside,
+content signature in meta `iocs:sig`, change time `iocs:at` = `ioc_files.generated_at`): the same rows, columns
+`type,value,first_seen,last_seen,domains,listed,found_by_us,cluster,status,size,path,source,name,tags`; type `sha256` (every qualified kit file),
+`walletconnect_project_id` (every projectId), `kit_host` (hosts the pages of a qualified kit file contacted; domains = ours whose
+scan contacted it), plus the intel-source IOCs: sha256 / md5 / ip_port / url with source otx or threatfox, name = pulse name or
+malware, tags (counts per type in `ioc_files.counts`). Raw values (machine files); the web UI shows hosts defanged and never links them.
 Limits: contracts ≤ 2000 (sorted tier, last_seen desc), drains last 500, evidence ≤ 20 per contract. `wallets`: addresses
 in `freezable`, then payout wallets of Confirmed / Likely subjects (by subject usd), then `operators`; ≤ 400 wallets, ≤ 50 inflows and
 ≤ 50 known outflows each (`n_in` / `total_in_usd` count every inflow). The web app opens a wallet case at

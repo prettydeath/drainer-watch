@@ -23,8 +23,18 @@ class HttpError(RuntimeError):
     pass
 
 
+SECRET_ENV = ("URLSCAN_API_KEY", "OTX_API_KEY", "ABUSECH_AUTH_KEY", "CHAINABUSE_API_KEY", "IA_ACCESS_KEY", "IA_SECRET_KEY",
+              "ARKHAM_API_KEY", "TELEGRAM_BOT_TOKEN")
+
+
 def redact(s) -> str:
-    return _SECRET_RE.sub(lambda m: m.group(1) + "=***", str(s))
+    """Hide `key=value` secrets in query strings and the value of any secret env variable (keys sent in headers)."""
+    out = _SECRET_RE.sub(lambda m: m.group(1) + "=***", str(s))
+    for name in SECRET_ENV:
+        v = os.environ.get(name)
+        if v and len(v) >= 8 and v in out:
+            out = out.replace(v, "***")
+    return out
 
 
 def throttle(key: str, interval: float) -> None:

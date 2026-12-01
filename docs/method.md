@@ -108,17 +108,37 @@ a phishing site is never opened, fetched or executed by us.
   text of kit files (read from urlscan's `/responses/<sha256>/` as text, 2 MB cap, never executed or stored as a file). Most kits fake
   the wallet modal without a real projectId (none in the live test), so it is a clustering signal only. Domains that share a kit file
   or a projectId form a cluster (`k_` + 10 hex of the kit file, or `p_` + 10 hex of the projectId); the 20 largest are published.
+* **Indicators (IOCs).** Qualified kit files and projectIds are kept for good, like domains: sha256, size, type, the file's URL path
+  (never the host), first and last urlscan scan time, our domains that served it (in a blocklist, found by us, alive) and the
+  cluster. For each kit file we also keep the other hosts its pages contacted (CDNs and wallet SDKs left out); these are often the
+  drainer's backend, but can be the imitated brand's own site, so they are shown as context and not searched. The Domains tab lists
+  the 50 widest kit files and every projectId; `kit-iocs.csv` / `kit-iocs.json` hold all of them with raw values for blocklists and
+  SIEMs (`type` sha256, walletconnect_project_id or kit_host). They change only when the data does.
 * **Search.** The Domains tab filters the published rows in the browser (domain, defanged domain or pasted URL, IP current or past, ASN,
-  AS name, page title, shared platform, cluster id, projectId; `#domains?q=...` fills the box), with "Found by us" and "Alive only"
+  AS name, page title, shared platform, cluster id, kit-file sha256 or projectId from 8 hex; `#domains?q=...` fills the box), with "Found by us" and "Alive only"
   filters. The published rows are the domains found by us first (up to 150, newest first), then feed domains up to 300 in total. Every
   domain we keep (listed, delisted and found by us) is also written to `domains-index.txt`, one line per domain, sorted, tab-separated
   columns in this fixed order: `domain`, `first_seen`, `sources`, `listed` (1/0), `dns` (ok, nx, noanswer, error or empty), `ips`
   (current, comma-joined, at most 4), `asn` (of the first current IP), `archive` (snapshot time, `blocked` or empty), `cluster`, `pivot`
-  (1 = found by us). New columns are only appended; `domains_total.index.columns` names them. About 19 MB (2.8 MB gzip on the wire);
-  the page downloads it only when the user asks, once per visit, and searches it by domain, IP, exact ASN or cluster id.
+  (1 = found by us), `kits` (12-hex prefixes of its kit files), `pids` (its projectIds). New columns are only appended; `domains_total.index.columns` names them. About 19 MB (2.8 MB gzip on the wire);
+  the page downloads it only when the user asks, once per visit, and searches it by domain, IP, exact ASN, cluster id, kit-file sha256 (8+ hex or the full hash) or projectId.
 * **No address search.** Searching urlscan for a known drainer address returns nothing (page text is not a searchable field; 8
   ScamSniffer addresses gave no hit), so there is no reverse lookup from an address to domains. The file-hash search the kit pivot
   uses does work with a free key.
+
+* **Other intel sources** (optional keys, each its own small pass and cadence; context only, never a rating input; nothing is
+  deleted, a source never delists). OTX: crypto-phishing pulses found by a `drainer` search (by name / tag "drain", or one pulse per
+  site by ANtiBondar554) list their domains; PhishDestroy's live list is too broad (in the first read 966 of 8146 domains were
+  already in ScamSniffer / MetaMask and the rest was mostly shops, banks and casinos) and only marks domains we already have.
+  Alive domains get the names of up to 3 OTX pulses. The passive-DNS pivot looks at current IPv4 of live phishing domains outside
+  CDN / big-cloud / mass-hosting ASNs (Cloudflare, AWS, Google, Microsoft, Fastly, Akamai, Bluehost, GoDaddy, Namecheap,
+  Hostinger); VPS hosts stay in, since there one IP is mostly one customer. An IP with more than 50 hostnames counts as shared; with
+  at most 50 and another one already listed, the names seen there in the last 30 days are added as found by us (`otx_pdns`). In
+  the first test one VPS IP gave 20 lookalikes of ChangeNOW, FixedFloat, THORChain, Hyperliquid and Curve; two others were shared
+  (101 and 500 names) and gave nothing. ThreatFox: IOCs whose tags or malware name say "drain", or tagged crypto + phishing; in
+  December 2026 that is 23 file hashes and no domain. Chainabuse: phishing reports (domain + chain + address); a reported address
+  that we already track on the same chain links the domain to that case (marked "in a Chainabuse report"). The free key allows 10
+  calls a month, so it is read about every 3 days.
 
 ## Scanning and limitations
 

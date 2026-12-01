@@ -314,7 +314,7 @@ def test_delisted_domains_keep_their_rows_and_history(monkeypatch):
                  ("domain_scans", "INSERT INTO domain_scans(domain,checked_at,uuid) VALUES(?,1,'u')"),
                  ("domain_archive", "INSERT INTO domain_archive VALUES(?,1,1,'archived',NULL,'20270101000000','u',NULL)"),
                  ("domain_pivots", "INSERT INTO domain_pivots VALUES(?,'kit_hash','h','s','u',1)"),
-                 ("domain_links", "INSERT INTO domain_links VALUES(?,'eth','0x01','contract')")):
+                 ("domain_links", "INSERT INTO domain_links(domain,chain,address,role) VALUES(?,'eth','0x01','contract')")):
         conn.execute(q, (d,))
     conn.commit()
     net(monkeypatch, {ss: Resp(200, json.dumps(day2).encode()), mm: Resp(500)})
@@ -327,7 +327,8 @@ def test_delisted_domains_keep_their_rows_and_history(monkeypatch):
 def test_no_code_deletes_domain_rows():
     src = "\n".join(p.read_text(encoding="utf-8") for p in (Path(__file__).parent.parent / "drainerwatch").glob("*.py"))
     tables = ("domains", "domain_scans", "domain_links", "domain_dns", "domain_ips", "ip_asn", "asn_names", "domain_archive",
-              "scan_harvest", "scan_resources", "kit_hashes", "domain_pivots", "domain_projectids")
+              "scan_harvest", "scan_resources", "kit_hashes", "domain_pivots", "domain_projectids", "scan_hosts", "kit_hosts",
+              "intel_domains", "intel_iocs", "otx_domain_info", "otx_pdns_ips", "chainabuse_reports", "chainabuse_addrs")
     for t in tables:
         assert not re.search(rf"DELETE\s+FROM\s+{t}\b", src, re.I) and not re.search(rf"DROP\s+TABLE\s+(IF\s+EXISTS\s+)?{t}\b", src, re.I), t
 

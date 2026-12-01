@@ -104,7 +104,9 @@ flowchart LR
    resolved over public DNS-over-HTTPS (Cloudflare, Google as fallback) with ASNs from Team Cymru; urlscan's latest scan gives the
    hosting, and addresses on that page are matched against the ones already tracked. Live domains are saved at the Wayback Machine,
    ours first. The phishing sites themselves are never contacted. The Domains tab has a search box over the published rows and a
-   button that searches every domain we keep (`domains-index.txt`, fetched only on request) by name, IP, ASN or cluster.
+   button that searches every domain we keep (`domains-index.txt`, fetched only on request) by name, IP, ASN, cluster, kit-file
+   sha256 or projectId. Kit-file hashes, projectIds and the hosts kit pages contact are published as indicators: blocks on the
+   Domains tab and machine-readable `kit-iocs.csv` / `kit-iocs.json` next to `data.json`.
 5. **Publish.** `render` writes `data.json`; `pages.yml` builds the web app in `web/` and deploys it next to the data.
    The full database and the large CSVs go to the `data-latest` release.
 
@@ -146,6 +148,17 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
   shown as text to copy, never as links: an archived drainer page replays its JavaScript in the visitor's browser and could still
   ask to connect a wallet.
 * No domain is ever deleted: delisted domains keep their history and stay searchable in the full list.
+* Other sources, each optional (a missing key only skips it; secrets `OTX_API_KEY`, `ABUSECH_AUTH_KEY`, `CHAINABUSE_API_KEY`):
+  * **AlienVault OTX**: crypto-phishing pulses add domains; PhishDestroy's broad live list only marks domains we already have
+    (most of it is not crypto). Alive domains get their OTX pulse names. Passive DNS: when a non-CDN server of a live phishing
+    domain hosted at most 50 names and another of them is already listed, the names it served in the last 30 days are added as
+    found by us (first test: 20 exchange / bridge lookalikes on one server).
+  * **abuse.ch ThreatFox**: IOCs tagged as drainers or crypto phishing (domains, URLs, ip:port, file hashes), hourly. It has
+    almost no drainer data today; mostly file hashes.
+  * **Chainabuse**: phishing reports with their domains and addresses. A standard key allows 10 calls a month, so it is read
+    about every 3 days. A reported address that is already a case links the domain to that case as context. Data from Chainabuse.
+  Shown as "Also reported" on each domain and in the source status note; hashes and ip:port go to `kit-iocs.csv`. None of it
+  changes a rating.
 
 ## Run it yourself
 

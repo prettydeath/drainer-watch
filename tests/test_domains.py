@@ -299,13 +299,18 @@ def test_run_never_raises(monkeypatch):
     monkeypatch.setattr(domains.wayback, "wayback_pass", lambda *a, **k: 1 / 0)
     from drainerwatch import pivot
     monkeypatch.setattr(pivot, "pivot_pass", lambda *a, **k: 1 / 0)
+    from drainerwatch import intel_chainabuse, intel_otx, intel_threatfox
+    monkeypatch.setattr(intel_otx, "otx_pass", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(intel_threatfox, "threatfox_pass", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(intel_chainabuse, "chainabuse_pass", lambda *a, **k: 1 / 0)
     assert domains.run(conn, time_box=60, now=NOW) == {}
 
 
 # ---------- render ----------
 DOMAIN_KEYS = {"domain", "sources", "first_seen", "urlscan", "linked", "dns", "shared_host", "shared_platform", "archive", "alive", "pivot",
                "cluster", "project_ids"}
-EXTRA0 = dict(alive=0, discovered=0, archive_blocked=0, clusters=[])
+SRC0 = {k: dict(status="never", at="", checked="", domains=0) for k in ("otx", "threatfox", "chainabuse")}
+EXTRA0 = dict(alive=0, discovered=0, archive_blocked=0, clusters=[], kit_files=[], project_ids=[], sources_status=SRC0)
 
 
 def test_empty_payload_shape():

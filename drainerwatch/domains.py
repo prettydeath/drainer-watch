@@ -27,9 +27,9 @@ from urllib.parse import urlparse
 
 import requests
 
-from .constants import (ASN_RECHECK_SEC, DNS_ERROR_RETRY_SEC, DNS_MAX_TRIES, DNS_PER_RUN, DNS_RECENT_SEC, DNS_RECHECK_SEC,
+from .constants import (ASN_RECHECK_SEC, CHAINABUSE_TIME_BOX, OTX_TIME_BOX, THREATFOX_TIME_BOX, DNS_ERROR_RETRY_SEC, DNS_MAX_TRIES, DNS_PER_RUN, DNS_RECENT_SEC, DNS_RECHECK_SEC,
                         DNS_TIME_BOX, DNS_WORKERS, DOH_URLS, DOMAIN_FEEDS, DOMAIN_FEED_MAX_BYTES, DOMAIN_FEED_REFRESH_SEC,
-                        DOMAIN_FEED_RETRY_SEC, DOMAIN_PIVOT_SOURCE, DOMAINS_TIME_BOX, MAX_CLUSTERS_PUBLISHED, MAX_DISCOVERED_PUBLISHED,
+                        DOMAIN_FEED_RETRY_SEC, DOMAIN_PDNS_SOURCE, DOMAIN_PIVOT_SOURCE, DOMAINS_TIME_BOX, FEED_BITS, INTEL_SOURCES, MAX_CLUSTERS_PUBLISHED, MAX_DISCOVERED_PUBLISHED,
                         MAX_DOMAINS_PUBLISHED,
                         PIVOT_TIME_BOX, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES, URLSCAN_PACE_SEC, URLSCAN_PER_RUN,
                         URLSCAN_QUOTA_CACHE_SEC, URLSCAN_SEARCH_RESERVE, URLSCAN_TIME_BOX,
@@ -51,10 +51,13 @@ SHA_RE = re.compile(r"[0-9a-f]{64}")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 EVM_RE = re.compile(r"(?<![0-9A-Za-z])0x[0-9a-fA-F]{40}(?![0-9A-Za-z])")
 TRON_RE = re.compile(r"(?<![0-9A-Za-z])T[1-9A-HJ-NP-Za-km-z]{33}(?![0-9A-Za-z])")
-FEED_MASK = sum(bit for bit, _ in DOMAIN_FEEDS.values())     # sources bits that come from a blocklist feed
+FEED_MASK = FEED_BITS                                         # sources bits that mean "listed by someone else" (feeds + intel)
 PIVOT_BIT = DOMAIN_PIVOT_SOURCE[1]                            # kit pivot: not a feed, never touched by the feed diff
-assert not PIVOT_BIT & FEED_MASK
-BIT_NAME = {**{bit: name for name, (bit, _) in DOMAIN_FEEDS.items()}, PIVOT_BIT: DOMAIN_PIVOT_SOURCE[0]}
+PDNS_BIT = DOMAIN_PDNS_SOURCE[1]                              # OTX passive-DNS pivot: found by us too
+OURS_MASK = PIVOT_BIT | PDNS_BIT
+assert not OURS_MASK & FEED_MASK
+BIT_NAME = {**{bit: name for name, (bit, _) in DOMAIN_FEEDS.items()}, PIVOT_BIT: DOMAIN_PIVOT_SOURCE[0],
+            **{bit: name for name, bit in INTEL_SOURCES.items()}, PDNS_BIT: DOMAIN_PDNS_SOURCE[0]}
 # WalletConnect / Reown projectId: a clustering signal only (most kits fake the modal without one)
 PID_URL_RE = re.compile(r"[?&]projectId=([0-9a-f]{32})(?![0-9a-zA-Z])")
 PID_TEXT_RE = re.compile(r"""projectId["']?\s*[:=]\s*["']([0-9a-f]{32})["']""")
@@ -179,8 +182,9 @@ def extract_project_ids(text, url=False):
 
 def store_project_ids(conn, domain, pids, source, now):
     for p in pids:
-        conn.execute("INSERT INTO domain_projectids(domain,project_id,source,seen_at) VALUES(?,?,?,?) "
-                     "ON CONFLICT(domain,project_id,source) DO UPDATE SET seen_at=excluded.seen_at", (domain, p, source, now))
+        conn.execute("INSERT INTO domain_projectids(domain,project_id,source,seen_at,first_seen) VALUES(?,?,?,?,?) "
+                     "ON CONFLICT(domain,project_id,source) DO UPDATE SET first_seen=COALESCE(first_seen,seen_at),seen_at=excluded.seen_at",
+                     (domain, p, source, now, now))
     return len(pids)
 
 
@@ -749,6 +753,17 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
     except Exception as e:  # noqa: BLE001
         conn.rollback()
         log.warning("pivot pass failed: %s", redact(e))
+    from . import intel_chainabuse, intel_otx, intel_threatfox   # other intel sources: own cadence, mostly "not due"
+    for name, fn, keyname, tbox in (("otx", intel_otx.otx_pass, "OTX_API_KEY", OTX_TIME_BOX),
+                                    ("threatfox", intel_threatfox.threatfox_pass, "ABUSECH_AUTH_KEY", THREATFOX_TIME_BOX),
+                                    ("chainabuse", intel_chainabuse.chainabuse_pass, "CHAINABUSE_API_KEY", CHAINABUSE_TIME_BOX)):
+        try:
+            box = min(tbox, t_end - _clock())
+            if box > 3:
+                out[name] = fn(conn, now, _clock() + box, env(keyname))
+        except Exception as e:  # noqa: BLE001
+            conn.rollback()
+            log.warning("%s pass failed: %s", name, redact(e))
     try:
         box = min(WAYBACK_TIME_BOX, t_end - _clock())
         if box > 3:
@@ -785,20 +800,22 @@ def payload(conn, contracts, now):
             for p in conn.execute("SELECT address FROM contract_deployer WHERE chain=? AND deployer=?", k):
                 cases.setdefault(k, []).append(((k[0], p["address"]), "deployer"))
     links = {}
-    for r in conn.execute("SELECT domain,chain,address FROM domain_links"):
-        links.setdefault(r["domain"], []).extend((ck, via, r["address"]) for ck, via in cases.get((r["chain"], r["address"]), [])
+    for r in conn.execute("SELECT domain,chain,address,src FROM domain_links"):
+        links.setdefault(r["domain"], []).extend((ck, via, r["address"], r["src"]) for ck, via in cases.get((r["chain"], r["address"]), [])
                                                  if ck in pub)
     rows, by_case = [], {}
 
     def entry(r):
         lk, seen = [], set()
-        for ck, via, page_addr in sorted(links.get(r["domain"], []), key=lambda x: tier(x[0])):
+        for ck, via, page_addr, src in sorted(links.get(r["domain"], []), key=lambda x: tier(x[0])):
             if ck in seen:
                 continue
             seen.add(ck)
             e = dict(chain=ck[0], address=ck[1], tier=pub[ck]["tier"], via=via)
             if via != "contract":
                 e["page_address"] = page_addr
+            if src:
+                e["src"] = src                      # 'chainabuse': the address is in a Chainabuse report of this domain
             lk.append(e)
         res = f"{URLSCAN}/result/{r['uuid']}/" if r["uuid"] else None
         us = dict(ip=r["ip"], asn=r["asn"], asnname=r["asnname"], country=r["country"], title=r["title"], url=r["url"],
@@ -822,6 +839,9 @@ def payload(conn, contracts, now):
     dns = dns_payload(conn, rows, now)
     arch = wayback.archive_payload(conn, [e["domain"] for e in rows])
     piv, pids = pivot.row_fields(conn, [e["domain"] for e in rows])
+    kits = pivot.row_kits(conn, [e["domain"] for e in rows])
+    from . import intel
+    also = intel.row_also(conn, [e["domain"] for e in rows])
     for e in rows:
         e["dns"] = dns.get(e["domain"])
         e["alive"] = bool(e["dns"] and e["dns"]["status"] == "ok")
@@ -832,11 +852,17 @@ def payload(conn, contracts, now):
         e["pivot"] = piv.get(e["domain"])
         e["cluster"] = member.get(e["domain"])
         e["project_ids"] = pids.get(e["domain"], [])
+        if kits.get(e["domain"]):
+            e["kit_hashes"] = kits[e["domain"]]
+        if also.get(e["domain"]):
+            e["also"] = also[e["domain"]]
     total["resolved"] = sum(1 for e in rows if e["dns"] and e["dns"]["status"] == "ok")
     total["alive"] = one("SELECT COUNT(*) FROM domains d JOIN domain_dns n ON n.domain=d.domain AND n.status='ok' WHERE d.listed=1")
     total["discovered"] = one("SELECT COUNT(*) FROM domains WHERE listed=1 AND (sources & ?)=0", FEED_MASK)
     total["archive_blocked"] = one("SELECT COUNT(*) FROM domain_archive WHERE status='blocked'")
     total["clusters"] = clusters[:MAX_CLUSTERS_PUBLISHED]
+    total["kit_files"], total["project_ids"] = pivot.published(pivot.indicators(conn, member))
+    total["sources_status"] = intel.status(conn)
     total["top_asn"] = top_asn(conn, d7)
     total["shared_hosts"] = shared_hosts(conn, d7)
     for r in conn.execute(q + " AND d.domain IN (SELECT domain FROM domain_links) ORDER BY d.first_seen DESC, d.domain"):
@@ -854,8 +880,9 @@ INDEX_FILE = "domains-index.txt"
 # header. Column order is fixed; new columns are only ever appended, so a parser that reads the first three keeps working:
 #   domain, first_seen (ISO or empty = baseline), sources (comma-joined names), listed (1|0), dns (ok|nx|noanswer|error|empty),
 #   ips (current IPs, comma-joined, max 4), asn (ASN digits of the first current IP), archive (Wayback snapshot yyyymmddhhmmss,
-#   `blocked`, or empty), cluster (kit / projectId cluster id or empty), pivot (1 = found by us via the kit pivot, else empty)
-INDEX_COLUMNS = ("domain", "first_seen", "sources", "listed", "dns", "ips", "asn", "archive", "cluster", "pivot")
+#   `blocked`, or empty), cluster (kit / projectId cluster id or empty), pivot (1 = found by us: kit pivot or passive DNS, else empty),
+#   kits (12-char sha256 prefixes of its qualified kit files, comma-joined, max 5), pids (its WalletConnect projectIds, comma-joined)
+INDEX_COLUMNS = ("domain", "first_seen", "sources", "listed", "dns", "ips", "asn", "archive", "cluster", "pivot", "kits", "pids")
 INDEX_MAX_IPS = 4
 DNS_CODE = {"ok": "ok", "nxdomain": "nx", "noanswer": "noanswer", "error": "error"}
 
@@ -871,7 +898,9 @@ def _index_sig(conn):
         one("SELECT COUNT(*),COALESCE(MAX(checked_at),0) FROM domain_archive"),
         one("SELECT COUNT(*),COALESCE(MAX(seen_at),0) FROM domain_pivots"),
         one("SELECT COUNT(*),COALESCE(MAX(searched_at),0) FROM kit_hashes"),
-        one("SELECT COUNT(*),COALESCE(MAX(seen_at),0) FROM domain_projectids")))
+        one("SELECT COUNT(*),COALESCE(MAX(seen_at),0) FROM domain_projectids"),
+        one("SELECT COUNT(*),COALESCE(MAX(harvested_at),0) FROM scan_harvest"),
+        "cols" + str(len(INDEX_COLUMNS))))
 
 
 def write_index(conn, site_dir, now):
@@ -901,6 +930,7 @@ def write_index(conn, site_dir, now):
         elif r[1] == "blocked":
             arch[r[0]] = "blocked"
     member, _ = pivot.clusters(conn)
+    ioc = pivot.index_fields(conn)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
@@ -910,7 +940,7 @@ def write_index(conn, site_dir, now):
             buf.append("\t".join((d, iso(fs) if fs else "", names.get(src) or "", "1" if listed else "0",
                                   DNS_CODE.get((dns.get(d) or ("",))[0], ""), ",".join(x[0] for x in ip[:INDEX_MAX_IPS]),
                                   next((x[1] for x in ip if x[1]), "") or "", arch.get(d, ""), member.get(d, ""),
-                                  "1" if src & PIVOT_BIT else "")) + "\n")
+                                  "1" if src & OURS_MASK else "", *ioc.get(d, ("", "")))) + "\n")
             if len(buf) >= 50000:
                 f.write("".join(buf))
                 buf = []

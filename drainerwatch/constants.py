@@ -132,6 +132,61 @@ PIVOT_CDN_HOSTS = (                # library / CDN / analytics / wallet-SDK host
     "alchemy.com", "sentry.io", "sentry-cdn.com", "hotjar.com", "segment.com", "segment.io", "intercomcdn.com",
     "mixpanel.com", "facebook.net", "yandex.ru", "tawk.to", "jivosite.com", "hcaptcha.com", "recaptcha.net",
     "urlscan.io", "web.archive.org")
+# other intel sources (intel_*.py), each optional (skipped without its key), each its own pass with a small time box and its own
+# cadence (most runs do nothing for them). Their domains are listing sources like the feeds (bits below are in FEED_BITS) but
+# additive: a source never delists anything; the first read of a source is its baseline (first_seen NULL).
+INTEL_SOURCES = {"otx": 8, "threatfox": 16, "chainabuse": 32}       # name -> bit in domains.sources
+DOMAIN_PDNS_SOURCE = ("otx_pdns", 64)       # found by us via OTX passive DNS (not a listing source)
+FEED_BITS = sum(b for b, _ in DOMAIN_FEEDS.values()) | sum(INTEL_SOURCES.values())   # sources that mean "listed by someone else"
+OTX_API = "https://otx.alienvault.com/api/v1"
+OTX_PULSES = {"6b0ddd395020f744ca731710": "PhishDestroy - Live phishing domains (last 30 days)"}   # id -> name. Despite its
+# crypto / wallet-drainer tags this list is mostly general phishing (smoke 2026-12-01: 8146 domains, 966 already in ScamSniffer /
+# MetaMask, ~11% of the rest with any crypto word in the name: shops, banks, casinos). So it only marks domains we already have
+# (OTX_KNOWN_ONLY); its other domains keep an evidence row and are not listed. Search pulses (crypto-specific) do list.
+# domains, alive, hourly (checked 2026-12-01). The older "destroylist" 6895baa2f44f0d6a1f832067 is frozen since 2026-03 and
+# "Active Phishing & Crypto Scam Domains" 69c081afa2bd54a9599b7c07 since 2026-11-27 (OTX 15k cap): both left out.
+OTX_KNOWN_ONLY = frozenset(OTX_PULSES)
+OTX_SEARCH = "drainer"             # + pulses modified in the last OTX_SEARCH_DAYS that say "drain" in name / tags, or by an author
+OTX_SEARCH_DAYS = 30               # in OTX_AUTHORS; at most OTX_SEARCH_PULSES pulses of at most OTX_SEARCH_MAX_IND indicators
+OTX_AUTHORS = ("ANtiBondar554",)   # one pulse per crypto-phishing site ("Phishing site impersonating <wallet / exchange>")
+OTX_SKIP_AUTHORS = ("phishdestroy",)   # its monthly / all-domains pulses are the same broad list as OTX_PULSES (smoke: 5 of them
+# added 8086 domains, mostly not crypto); QuetzalTeam: general malware intel, never matched
+OTX_SEARCH_PULSES = 20
+OTX_SEARCH_TIMEOUT = 16             # the pulse search takes ~12 s (a 504 after 60 s seen once): it runs in a pass of its own
+OTX_SEARCH_MAX_IND = 2000
+OTX_PAGE = 2000                    # indicators per page; OTX_MAX_PAGES pages per pulse per read
+OTX_MAX_PAGES = 6
+OTX_FEED_SEC = 6 * 3600            # feed read cadence
+OTX_PASS_SEC = 1800                # enrichment / passive DNS cadence (a few calls each time)
+OTX_ENRICH_PER_PASS = 12           # alive published domains looked up per pass (ours first); again after OTX_ENRICH_RECHECK_SEC
+OTX_ENRICH_RECHECK_SEC = 7 * 24 * 3600
+OTX_PDNS_PER_PASS = 4              # IPs per pass; an IP again after OTX_PDNS_RECHECK_SEC
+OTX_PDNS_RECHECK_SEC = 7 * 24 * 3600
+OTX_PDNS_MAX_HOSTS = 50            # an IP that served more hostnames is shared hosting: nothing is added
+OTX_PDNS_FRESH_SEC = 30 * 24 * 3600   # only hostnames OTX saw on the IP this recently are added
+OTX_PDNS_MAX_NEW = 20              # per IP
+# no passive-DNS pivot on these ASNs: CDNs / big clouds / mass shared hosting, where one IP serves unrelated sites and IPs are
+# reassigned often (Cloudflare 13335, 209242; Amazon 16509, 14618; Google 15169, 396982; Microsoft 8075; Fastly 54113;
+# Akamai 20940, 16625; Bluehost / Unified Layer 46606; GoDaddy 26496; Namecheap 22612; Hostinger 47583). VPS hosts (DigitalOcean 14061, Linode 63949, Hetzner 24940, OVH 16276, ...) are kept: there an IP is mostly
+# one customer's machine, which is exactly what the pivot is for; the <= 50 hostnames rule catches shared IPs there.
+PDNS_SKIP_ASNS = frozenset({"13335", "209242", "16509", "14618", "15169", "396982", "8075", "54113", "20940", "16625", "46606",
+                            "26496", "22612", "47583"})
+OTX_TIME_BOX = 20
+OTX_LOOKUP_TIMEOUT = 10             # one indicator / passive-DNS lookup (0.5 s usually; 18-60 s for a busy IP): a slow one is skipped
+THREATFOX_API = "https://threatfox-api.abuse.ch/api/v1/"
+THREATFOX_SEC = 3600
+THREATFOX_TIME_BOX = 10
+# ThreatFox tags checked 2026-12-01: no drainer / wallet-drainer / cryptodrainer / web3 / inferno / angel tag or malware exists;
+# the only crypto-phishing IOCs are sha256 tagged crypto + phishing (Snoopy Triage). `phishing` alone is mostly GoPhish C2 and
+# credential phishing, `wallet-stealer` is infostealers: both left out. get_iocs (last day) is filtered by THREATFOX_KEYWORDS.
+THREATFOX_TAGS = ("crypto", "drainer", "wallet-drainer", "cryptodrainer")
+THREATFOX_KEYWORDS = ("drain",)    # in a tag or the malware name
+CHAINABUSE_API = "https://api.chainabuse.com/v0"
+CHAINABUSE_CALLS_PER_MONTH = 9     # a standard key has 10 calls a month (50 reports each); a partner key: env CHAINABUSE_CALLS_PER_MONTH
+CHAINABUSE_MIN_SEC = 2 * 3600      # never more often than this
+CHAINABUSE_CATEGORIES = ("PHISHING",)   # one call per category per read
+CHAINABUSE_TIME_BOX = 10
+CHAINABUSE_CHAINS = {"ETH": "eth", "BINANCE": "bsc", "BASE": "base", "TRON": "tron"}   # chains we track; others stored as is
 DOMAINS_TIME_BOX = 150            # whole domain step inside `finish` (feeds + DNS + urlscan + pivot + wayback)
 MAX_DOMAINS_PUBLISHED = 300        # data.json `domains`
 MAX_DISCOVERED_PUBLISHED = 150     # room reserved in `domains` for the last week's domains found by us (listed first)

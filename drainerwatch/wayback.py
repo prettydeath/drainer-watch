@@ -28,7 +28,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .constants import (DOMAIN_FEEDS, WAYBACK_BLOCKED_RETRY_SEC, WAYBACK_CDX_MIN_AGE_SEC, WAYBACK_COOLDOWN_SEC, WAYBACK_DNS_FRESH_SEC,
+from .constants import (DOMAIN_FEEDS, FEED_BITS, WAYBACK_BLOCKED_RETRY_SEC, WAYBACK_CDX_MIN_AGE_SEC, WAYBACK_COOLDOWN_SEC, WAYBACK_DNS_FRESH_SEC,
                         WAYBACK_FEED_MAX_AGE_SEC, WAYBACK_MAX_PENDING, WAYBACK_MAX_TRIES, WAYBACK_PACE_ANON_SEC, WAYBACK_PACE_SEC,
                         WAYBACK_PER_RUN, WAYBACK_PER_RUN_ANON, WAYBACK_RETRY_SEC, WAYBACK_SCAN_FRESH_SEC)
 from .db import meta_get, meta_set
@@ -45,7 +45,7 @@ PENDING_CHECKS = 20
 PENDING_EXPIRE_SEC = 2 * 3600   # the SPN2 status API keeps a job for about an hour
 MAX_BODY = 1 << 20
 STOP_STATUS = {429, 520, 521, 522, 523}
-FEED_MASK = sum(bit for bit, _ in DOMAIN_FEEDS.values())
+FEED_MASK = FEED_BITS                       # feeds + intel sources: listed by someone else
 BLOCKED_EXT = {"error:blocked", "error:blocked-url", "error:forbidden", "error:no-access"}
 BUSY_EXT = {"error:user-session-limit", "error:too-many-requests", "error:concurrent-captures"}
 PENDING_RECENT_SEC = 600

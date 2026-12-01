@@ -499,3 +499,27 @@ html[lang="uk"] .member .t { font-size: 12px; }
 .dom-notes { margin: 10px 0 2px; padding: 10px 2px 0 18px; border-top: 1px solid var(--rule); font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); max-width: 120ch; }
 .dom-notes li { margin: 0 0 3px; }
 @media (max-width: 600px) { .dom-stats { gap: 8px 18px; } .dom-stats dd { font-size: 17px; } }
+
+/* kit files / projectIds as indicators: hashes are shortened (copy gives the full value), hosts defanged, nothing widens a table */
+.dom-hash { display: inline-flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; white-space: nowrap; }
+.dom-path { display: block; overflow-wrap: anywhere; white-space: normal; word-break: break-all; max-width: 32ch; }
+.dom-hosts { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; max-width: 36ch; }
+.dom-host { overflow-wrap: anywhere; white-space: normal; min-width: 0; }
+.dom-ioc td { white-space: normal; }
+.dom-ids { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; white-space: normal; }
+.dom-idchip { white-space: nowrap; }
+.dom-iocdl { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.an-filters .dom-iocdl .btn { font-size: 13.5px; padding: 3px 10px; text-decoration: none; }
+@media (max-width: 640px) {
+  .ledger.rank.dom-ioc tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: row dense; column-gap: 12px; padding: 6px 0 8px; border-bottom: 1px solid var(--border); }
+  .ledger.rank.dom-ioc td.wrapc { grid-column: 1 / -1; }
+  .dom-path, .dom-hosts { max-width: none; }
+}
+
+/* "also reported" by other intel sources: compact, wraps; Chainabuse addresses in full */
+.dom-also { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; max-width: 44ch; white-space: normal; }
+.dom-also-src { min-width: 0; overflow-wrap: anywhere; }
+.dom-also-item + .dom-also-item::before { content: "; "; }
+.dom-ca { display: block; text-align: left; padding: 0; }
+.dom-ca-addr { overflow-wrap: anywhere; word-break: break-all; }
+.ledger.rank .dom-also, .ledger.rank .dom-ids { display: flex; }   /* over `.ledger.rank .sub { display: block }` */

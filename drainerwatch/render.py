@@ -486,6 +486,11 @@ def render_all(conn, template_path=TEMPLATE, site_dir=SITE_DIR, data_dir=DATA_DI
     idx = domains.write_index(conn, site_dir, now)           # full domain list for the search box (separate file, fetched on demand)
     if idx and payload.get("domains_total") is not None:
         payload["domains_total"]["index"] = idx
+    if payload.get("domains_total") is not None:
+        from . import pivot
+        iocs = pivot.write_iocs(conn, site_dir, now)            # kit-iocs.csv / .json (machine-readable, raw values)
+        if iocs:
+            payload["domains_total"]["ioc_files"] = iocs
     write_if_changed(site_dir / "data.json", json.dumps(payload, ensure_ascii=False, indent=1))
     template_path = Path(template_path)
     if web_dist and (Path(web_dist) / "index.html").exists():

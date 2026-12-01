@@ -369,9 +369,9 @@ def test_index_content_sorted_and_stable(tmp_path):
     r = domains.write_index(conn, tmp_path, NOW)
     assert r == dict(file="domains-index.txt", count=4, generated_at=iso(NOW), columns=list(domains.INDEX_COLUMNS))
     raw = (tmp_path / "domains-index.txt").read_bytes()
-    assert raw.decode() == (f"alpha.example\t{iso(NOW)}\tscamsniffer,metamask\t1\t\t\t\t\t\t\n"
-                            "gone.example\t\t\t0\t\t\t\t\t\t\n"                              # delisted rows are kept and searchable
-                            "mid.example\t\tmetamask\t1\t\t\t\t\t\t\nzeta.example\t\tscamsniffer\t1\t\t\t\t\t\t\n") and b"\r" not in raw
+    assert raw.decode() == (f"alpha.example\t{iso(NOW)}\tscamsniffer,metamask\t1\t\t\t\t\t\t\t\t\n"
+                            "gone.example\t\t\t0\t\t\t\t\t\t\t\t\n"                              # delisted rows are kept and searchable
+                            "mid.example\t\tmetamask\t1\t\t\t\t\t\t\t\t\nzeta.example\t\tscamsniffer\t1\t\t\t\t\t\t\t\t\n") and b"\r" not in raw
     assert domains.write_index(conn, tmp_path, NOW + 999)["generated_at"] == iso(NOW)             # unchanged tables: same file, same stamp
     assert (tmp_path / "domains-index.txt").read_bytes() == raw
     conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen) VALUES('beta.example',1,NULL,5)")
@@ -401,9 +401,9 @@ def test_index_extra_columns(tmp_path):
     domains.write_index(conn, tmp_path, NOW)
     lines = {ln.split("\t")[0]: ln.split("\t") for ln in (tmp_path / "domains-index.txt").read_text().splitlines()}
     assert all(len(v) == len(domains.INDEX_COLUMNS) for v in lines.values())
-    assert lines["live.example"][3:] == ["1", "ok", "198.51.100.7,2001:db8::1", "64500", TS, "k_" + sha[:10], ""]
-    assert lines["ours.example"][2:] == ["urlscan_pivot", "1", "ok", "203.0.113.5", "", "", "k_" + sha[:10], "1"]
-    assert lines["dead.example"][3:] == ["1", "nx", "", "", "blocked", "", ""]
+    assert lines["live.example"][3:] == ["1", "ok", "198.51.100.7,2001:db8::1", "64500", TS, "k_" + sha[:10], "", sha[:12], ""]
+    assert lines["ours.example"][2:] == ["urlscan_pivot", "1", "ok", "203.0.113.5", "", "", "k_" + sha[:10], "1", sha[:12], ""]
+    assert lines["dead.example"][3:] == ["1", "nx", "", "", "blocked", "", "", "", ""]
 
 
 def test_index_absent_without_domains(tmp_path):
@@ -417,7 +417,7 @@ def test_render_all_writes_index_and_total(tmp_path):
     site = tmp_path / "site"
     p = render.render_all(conn, tmp_path / "nope.html", site, tmp_path / "data", now=NOW)
     assert p["domains_total"]["index"] == dict(file="domains-index.txt", count=1, generated_at=iso(NOW), columns=list(domains.INDEX_COLUMNS))
-    assert (site / "domains-index.txt").read_text() == "a.example\t\tscamsniffer\t1\t\t\t\t\t\t\n"
+    assert (site / "domains-index.txt").read_text() == "a.example\t\tscamsniffer\t1\t\t\t\t\t\t\t\t\n"
     assert json.loads((site / "data.json").read_text(encoding="utf-8"))["domains_total"]["index"]["count"] == 1
     p2 = render.render_all(connect(":memory:"), tmp_path / "nope.html", tmp_path / "s2", tmp_path / "d2", now=NOW)
     assert "index" not in p2["domains_total"]

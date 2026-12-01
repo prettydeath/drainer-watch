@@ -39,6 +39,7 @@ KEEP_MIME = ("javascript", "ecmascript", "html", "wasm", "json")      # stored r
 CAND_MIME = ("javascript", "ecmascript", "html", "wasm")              # candidate kit files
 ERROR_RETRY_SEC = 24 * 3600
 MAX_PENDING_LOOKED_AT = 2000
+MAX_PATH = 300                 # stored file path (URL path only: never the host or the query)
 
 
 def _host_in(host, suffixes):
@@ -91,7 +92,8 @@ def parse_resources(res, domain):
         size = _int(rs.get("size"))
         cand = (any(t in mime for t in CAND_MIME) and size >= PIVOT_MIN_SIZE and not is_infra(host)
                 and not u.path.startswith("/cdn-cgi/"))
-        out[h] = dict(hash=h, url_host=host[:253], same_origin=int(same), size=size, mime=mime, candidate=cand)
+        out[h] = dict(hash=h, url_host=host[:253], same_origin=int(same), size=size, mime=mime, candidate=cand,
+                      path=(u.path or "/")[:MAX_PATH])
     keep = sorted((r for r in out.values() if r["candidate"]), key=lambda r: ("html" in r["mime"], -r["size"], r["hash"]))
     keep = {r["hash"] for r in keep[:PIVOT_HASHES_PER_SCAN]}
     for r in out.values():
@@ -103,22 +105,96 @@ def parse_resources(res, domain):
     return list(out.values()), sorted(pids)
 
 
+def _third_party(host, page_dom):
+    return bool(host) and not (host.removeprefix("www.") == page_dom or host.endswith("." + page_dom)) and not is_infra(host)
+
+
+def contacted_hosts(res, domain):
+    """Sorted third-party hosts a scanned page contacted (request URLs + urlscan's domain list): not the page's own host,
+    not a library / CDN / analytics / wallet-SDK host. Often the drainer's backend; sometimes the impersonated brand's site."""
+    data = res.get("data") if isinstance(res.get("data"), dict) else {}
+    page_dom = dm.normalize((res.get("page") or {}).get("domain")) or domain
+    out = set()
+    for q in data.get("requests") or []:
+        if not isinstance(q, dict):
+            continue
+        url = str(((q.get("request") or {}).get("request") or {}).get("url") or "")
+        if url.startswith(("http://", "https://", "ws://", "wss://")):
+            out.add((urlparse(url).hostname or "").lower())
+    lists = res.get("lists") if isinstance(res.get("lists"), dict) else {}
+    out.update(str(x).lower() for x in (lists.get("domains") or []) if isinstance(x, str))
+    return sorted(h[:253] for h in out if _third_party(h, page_dom))
+
+
+def _add_hosts(conn, uuid, domain, hosts, hashes, ts):
+    """scan_hosts rows for one scan; each host new for the scan adds one page to kit_hosts of every kit file of that scan."""
+    for host in hosts:
+        if conn.execute("INSERT OR IGNORE INTO scan_hosts(uuid,domain,host,scanned_at) VALUES(?,?,?,?)", (uuid, domain, host, ts)).rowcount:
+            for sha in hashes:
+                conn.execute("INSERT INTO kit_hosts(hash,host,pages,first_seen,last_seen) VALUES(?,?,1,?,?) ON CONFLICT(hash,host) DO UPDATE "
+                             "SET pages=pages+1,first_seen=MIN(COALESCE(first_seen,excluded.first_seen),COALESCE(excluded.first_seen,first_seen)),"
+                             "last_seen=MAX(COALESCE(last_seen,excluded.last_seen),COALESCE(excluded.last_seen,last_seen))", (sha, host, ts, ts))
+
+
+def _seen_kit(conn, sha, ts, path=None):
+    """Widen a kit file's first / last urlscan scan time; keep the first file path seen."""
+    conn.execute("UPDATE kit_hashes SET path=COALESCE(path,?),first_seen=MIN(COALESCE(first_seen,?),COALESCE(?,first_seen)),"
+                 "last_seen=MAX(COALESCE(last_seen,?),COALESCE(?,last_seen)) WHERE hash=?", (path, ts, ts, ts, ts, sha))
+
+
 def store_harvest(conn, uuid, domain, now, status, tries, res=None):
     """Write one harvested scan. Returns (resources stored, projectIds stored)."""
     nres = npid = 0
+    ts = None
     if res is not None:
+        ts = _ts((res.get("task") or {}).get("time"))
         rows, pids = parse_resources(res, domain)
         for r in rows:
-            conn.execute("INSERT OR IGNORE INTO scan_resources(uuid,domain,hash,url_host,same_origin,size,mime,candidate) VALUES(?,?,?,?,?,?,?,?)",
-                         (uuid, domain, r["hash"], r["url_host"], r["same_origin"], r["size"], r["mime"], r["candidate"]))
+            conn.execute("INSERT OR IGNORE INTO scan_resources(uuid,domain,hash,url_host,same_origin,size,mime,candidate,path) "
+                         "VALUES(?,?,?,?,?,?,?,?,?)", (uuid, domain, r["hash"], r["url_host"], r["same_origin"], r["size"], r["mime"],
+                                                       r["candidate"], r["path"]))
             if r["candidate"]:
                 conn.execute("INSERT OR IGNORE INTO kit_hashes(hash,status,first_domain,size,mime,added_at) VALUES(?,'pending',?,?,?,?)",
                              (r["hash"], domain, r["size"], r["mime"], now))
+        hs = [r["hash"] for r in rows]
+        kits = set()                                # candidates of this scan and files already known as kit files
+        for i in range(0, len(hs), 400):
+            part = hs[i:i + 400]
+            kits.update(x[0] for x in conn.execute(f"SELECT hash FROM kit_hashes WHERE hash IN ({','.join('?' * len(part))})", part))
+        for r in rows:
+            if r["hash"] in kits:
+                _seen_kit(conn, r["hash"], ts or now, r["path"])
+        _add_hosts(conn, uuid, domain, contacted_hosts(res, domain), sorted(kits), ts or now)
         nres = len(rows)
         npid = dm.store_project_ids(conn, domain, pids, "url", now)
-    conn.execute("INSERT OR REPLACE INTO scan_harvest(uuid,domain,harvested_at,tries,status,resources) VALUES(?,?,?,?,?,?)",
-                 (uuid, domain, now, tries, status, nres if res is not None else None))
+    conn.execute("INSERT OR REPLACE INTO scan_harvest(uuid,domain,harvested_at,tries,status,resources,scanned_at) VALUES(?,?,?,?,?,?,?)",
+                 (uuid, domain, now, tries, status, nres if res is not None else None, ts))
     return nres, npid
+
+
+def backfill_hosts(conn):
+    """Once per database (meta `pivot:hosts_v1`): scan_hosts / kit_hosts from scan_resources stored before those tables existed
+    (only the hosts of the stored JS / HTML / wasm / JSON files are known for those scans)."""
+    if meta_get(conn, "pivot:hosts_v1"):
+        return 0
+    n = 0
+    by_uuid = {}
+    for r in conn.execute("SELECT r.uuid,r.domain,r.hash,r.url_host,r.same_origin,h.scanned_at,h.harvested_at FROM scan_resources r "
+                          "LEFT JOIN scan_harvest h ON h.uuid=r.uuid ORDER BY r.uuid"):
+        e = by_uuid.setdefault(r["uuid"], dict(domain=r["domain"], hosts=set(), hashes=set(), ts=r["scanned_at"] or r["harvested_at"]))
+        e["hashes"].add(r["hash"])
+        if not r["same_origin"] and _third_party((r["url_host"] or "").lower(), r["domain"]):
+            e["hosts"].add(r["url_host"].lower())
+    for uuid, e in by_uuid.items():
+        if not e["hosts"]:
+            continue
+        hs = sorted(e["hashes"])
+        kits = {x[0] for x in conn.execute(f"SELECT hash FROM kit_hashes WHERE hash IN ({','.join('?' * len(hs))})", hs)}
+        _add_hosts(conn, uuid, e["domain"], sorted(e["hosts"]), sorted(kits), e["ts"])
+        n += 1
+    meta_set(conn, "pivot:hosts_v1", 1)
+    conn.commit()
+    return n
 
 
 def pick_harvest(conn, limit, now):
@@ -232,6 +308,10 @@ def apply_search(conn, sha, total, results, now, research):
             out["evidence"] += cur.rowcount
     conn.execute("UPDATE kit_hashes SET status=?,reason=?,total=?,distinct_n=?,listed=?,aged=?,searched_at=?,tries=? WHERE hash=?",
                  (status, reason, total, distinct, listed, aged, now, tries + 1, sha))
+    times = [t for t in (_ts((r.get("task") or {}).get("time")) for r in results) if t]
+    if times:
+        _seen_kit(conn, sha, min(times))
+        _seen_kit(conn, sha, max(times))
     return out
 
 
@@ -265,6 +345,11 @@ def pivot_pass(conn, now, deadline, key=None):
 
     st = dict(harvested=0, resources=0, hashes_searched=0, qualified=0, rejected=0, single=0, discovered=0, evidence=0,
               project_ids=0, bodies=0, errors=0, stopped=None)
+    try:
+        backfill_hosts(conn)
+    except Exception as e:  # noqa: BLE001 - best effort, retried next run
+        conn.rollback()
+        log.warning("pivot host backfill failed: %s", redact(e))
     if not key:
         st["note"] = "kit pivot needs URLSCAN_API_KEY: skipped"
         return st
@@ -437,3 +522,211 @@ def stats(conn):
     return dict(harvested=one("SELECT COUNT(*) FROM scan_harvest WHERE status='ok'"),
                 kit=json.dumps({r[0]: r[1] for r in conn.execute("SELECT status,COUNT(*) FROM kit_hashes GROUP BY status")}),
                 discovered=one(f"SELECT COUNT(*) FROM domains WHERE listed=1 AND (sources & {dm.FEED_MASK})=0"))
+
+
+# ---------- indicators (IOCs): kit files, projectIds, hosts the kit pages contacted ----------
+MAX_KIT_FILES_PUBLISHED = 50       # data.json domains_total.kit_files (the IOC files list every qualified kit file)
+MAX_PIDS_PUBLISHED = 200           # data.json domains_total.project_ids
+MAX_ROW_KITS = 3                   # full sha256 per published domain row
+KIT_HOSTS_SHOWN = 5                # hosts per kit file in data.json
+INDEX_MAX_KITS = 5                 # 12-char kit prefixes per domain in domains-index.txt
+IOC_CSV, IOC_JSON = "kit-iocs.csv", "kit-iocs.json"
+IOC_COLUMNS = ("type", "value", "first_seen", "last_seen", "domains", "listed", "found_by_us", "cluster", "status", "size", "path",
+               "source", "name", "tags")   # source urlscan | otx | threatfox; name / tags = malware or pulse name and tags (intel rows)
+
+
+def _chunks(xs, n=400):
+    xs = list(xs)
+    for i in range(0, len(xs), n):
+        yield xs[i:i + n]
+
+
+def _lo(a, b):
+    return b if a is None else a if b is None else min(a, b)
+
+
+def _hi(a, b):
+    return b if a is None else a if b is None else max(a, b)
+
+
+def kit_domains(conn):
+    """{qualified sha256: set of our domains that served it} (harvested scans + pivot evidence)."""
+    qual = [r[0] for r in conn.execute("SELECT hash FROM kit_hashes WHERE status='qualified'")]
+    out = {h: set() for h in qual}
+    for part in _chunks(qual):
+        qs = ",".join("?" * len(part))
+        for r in conn.execute(f"SELECT DISTINCT hash,domain FROM scan_resources WHERE hash IN ({qs})", part):
+            out[r[0]].add(r[1])
+        for r in conn.execute(f"SELECT value,domain FROM domain_pivots WHERE via='kit_hash' AND value IN ({qs})", part):
+            out[r[0]].add(r[1])
+    return out
+
+
+def _dom_info(conn, names):
+    """{domain: (in a blocklist, found by us, alive)} for our domain rows (delisted ones count in neither list)."""
+    info = {}
+    for part in _chunks(sorted(names)):
+        qs = ",".join("?" * len(part))
+        for r in conn.execute(f"SELECT d.domain,d.sources,d.listed,n.status FROM domains d LEFT JOIN domain_dns n ON n.domain=d.domain "
+                              f"WHERE d.domain IN ({qs})", part):
+            feed = bool(r["sources"] & dm.FEED_MASK)
+            info[r["domain"]] = (feed and bool(r["listed"]), not feed and bool(r["listed"]), r["status"] == "ok")
+    return info
+
+
+def _counts(ds, info):
+    known = [info[d] for d in ds if d in info]
+    return dict(domains=len(known), listed=sum(1 for x in known if x[0]), discovered=sum(1 for x in known if x[1]),
+                alive=sum(1 for x in known if x[2]))
+
+
+def _cluster_of(ds, member):
+    cs = sorted({member[d] for d in ds if d in member})
+    return cs[0] if cs else None
+
+
+def _iso(ts):
+    return iso(ts) if ts else ""
+
+
+def indicators(conn, member=None):
+    """{kits, project_ids, hosts}: every qualified kit file, every WalletConnect projectId and every third-party host the pages of a
+    qualified kit file contacted, with first / last seen, domain counts (ours: total, in a blocklist, found by us, alive) and the
+    cluster; largest first. A kit file's times are urlscan scan times (else the newest scans of its domains); a projectId's are
+    the runs that saw it."""
+    if member is None:
+        member, _ = clusters(conn)
+    kd = kit_domains(conn)
+    pd = {}
+    for r in conn.execute("SELECT project_id,domain,source,COALESCE(first_seen,seen_at) f,seen_at l FROM domain_projectids"):
+        e = pd.setdefault(r["project_id"], dict(domains=set(), sources=set(), first=None, last=None))
+        e["domains"].add(r["domain"])
+        e["sources"].add(r["source"])
+        e["first"], e["last"] = _lo(e["first"], r["f"]), _hi(e["last"], r["l"])
+    uuids = set()                                   # scans that loaded a qualified kit file
+    kh = {}
+    for part in _chunks(kd):
+        qs = ",".join("?" * len(part))
+        uuids.update(r[0] for r in conn.execute(f"SELECT uuid FROM scan_resources WHERE hash IN ({qs})", part))
+        for r in conn.execute(f"SELECT hash,host,pages,first_seen,last_seen FROM kit_hosts WHERE hash IN ({qs})", part):
+            kh.setdefault(r["hash"], []).append(dict(r))
+    host_doms = {}
+    for r in conn.execute("SELECT uuid,domain,host FROM scan_hosts"):
+        if r[0] in uuids:
+            host_doms.setdefault(r[2], set()).add(r[1])
+    alld = set().union(*kd.values()) if kd else set()
+    info = _dom_info(conn, alld.union(*(e["domains"] for e in pd.values()), *host_doms.values()))
+    scans = {}
+    for part in _chunks(alld):
+        for r in conn.execute(f"SELECT domain,scanned_at FROM domain_scans WHERE uuid IS NOT NULL AND scanned_at IS NOT NULL AND "
+                              f"domain IN ({','.join('?' * len(part))})", part):
+            scans[r[0]] = r[1]
+    kits = []
+    for part in _chunks(kd):
+        for k in conn.execute(f"SELECT * FROM kit_hashes WHERE hash IN ({','.join('?' * len(part))})", part):
+            ds = kd[k["hash"]]
+            ts = [scans[d] for d in ds if d in scans]
+            hosts = sorted(kh.get(k["hash"], []), key=lambda x: (-x["pages"], x["host"]))
+            kits.append(dict(sha256=k["hash"], size=k["size"], mime=k["mime"], path=k["path"],
+                             first_seen=_iso(k["first_seen"] or (min(ts) if ts else None)),
+                             last_seen=_iso(k["last_seen"] or (max(ts) if ts else None)), status=k["status"], hits=k["total"],
+                             result_domains=k["distinct_n"], **_counts(ds, info), cluster=_cluster_of(ds, member),
+                             seed_domain=k["first_domain"], hosts=[dict(host=x["host"], pages=x["pages"]) for x in hosts]))
+    kits.sort(key=lambda x: (-x["domains"], -(x["hits"] or 0), x["sha256"]))
+    pids = [dict(id=p, first_seen=_iso(e["first"]), last_seen=_iso(e["last"]), **_counts(e["domains"], info), sources=sorted(e["sources"]),
+                 cluster=_cluster_of(e["domains"], member)) for p, e in pd.items()]
+    pids.sort(key=lambda x: (-x["domains"], x["id"]))
+    hosts = {}
+    for sha, rows in kh.items():
+        for x in rows:
+            e = hosts.setdefault(x["host"], dict(first=None, last=None, kits=set()))
+            e["kits"].add(sha)
+            e["first"], e["last"] = _lo(e["first"], x["first_seen"]), _hi(e["last"], x["last_seen"])
+    host_list = [dict(host=host, first_seen=_iso(e["first"]), last_seen=_iso(e["last"]), **_counts(host_doms.get(host, set()), info),
+                      kits=len(e["kits"]), cluster=_cluster_of(host_doms.get(host, set()), member)) for host, e in hosts.items()]
+    host_list.sort(key=lambda x: (-x["domains"], x["host"]))
+    return dict(kits=kits, project_ids=pids, hosts=host_list)
+
+
+def published(ind):
+    """data.json shape: top MAX_KIT_FILES_PUBLISHED kit files (hosts cut to KIT_HOSTS_SHOWN) and MAX_PIDS_PUBLISHED projectIds."""
+    return ([dict(k, hosts=k["hosts"][:KIT_HOSTS_SHOWN]) for k in ind["kits"][:MAX_KIT_FILES_PUBLISHED]],
+            ind["project_ids"][:MAX_PIDS_PUBLISHED])
+
+
+def row_kits(conn, names):
+    """{domain: [up to MAX_ROW_KITS full sha256 of qualified kit files]} for the published rows (most widespread kit first)."""
+    rank = {r[0]: i for i, r in enumerate(conn.execute(
+        "SELECT hash FROM kit_hashes WHERE status='qualified' ORDER BY COALESCE(distinct_n,0) DESC, hash"))}
+    out = {}
+    if not rank:
+        return out
+    for part in _chunks(names):
+        qs = ",".join("?" * len(part))
+        for r in conn.execute(f"SELECT domain,hash FROM scan_resources WHERE domain IN ({qs}) UNION "
+                              f"SELECT domain,value FROM domain_pivots WHERE via='kit_hash' AND domain IN ({qs})", part + part):
+            if r[1] in rank:
+                out.setdefault(r[0], set()).add(r[1])
+    return {d: sorted(hs, key=lambda h: rank[h])[:MAX_ROW_KITS] for d, hs in out.items()}
+
+
+def index_fields(conn):
+    """{domain: (kits, pids)} for domains-index.txt: comma-joined 12-char prefixes of its qualified kit files, its projectIds."""
+    kits = {}
+    for h, ds in kit_domains(conn).items():
+        for d in ds:
+            kits.setdefault(d, set()).add(h[:12])
+    pids = {}
+    for r in conn.execute("SELECT DISTINCT domain,project_id FROM domain_projectids"):
+        pids.setdefault(r[0], set()).add(r[1])
+    return {d: (",".join(sorted(kits.get(d, ()))[:INDEX_MAX_KITS]), ",".join(sorted(pids.get(d, ())))) for d in set(kits) | set(pids)}
+
+
+def ioc_rows(ind):
+    """IOC rows (IOC_COLUMNS) with raw values: the files are for machines; the web UI defangs hosts."""
+    out = [dict(type="sha256", value=k["sha256"], first_seen=k["first_seen"], last_seen=k["last_seen"], domains=k["domains"],
+                listed=k["listed"], found_by_us=k["discovered"], cluster=k["cluster"] or "", status=k["status"], size=k["size"],
+                path=k["path"] or "", source="urlscan", name="", tags="") for k in ind["kits"]]
+    out += [dict(type="walletconnect_project_id", value=p["id"], first_seen=p["first_seen"], last_seen=p["last_seen"], domains=p["domains"],
+                 listed=p["listed"], found_by_us=p["discovered"], cluster=p["cluster"] or "", status="", size=None, path="",
+                 source="urlscan", name="", tags="") for p in ind["project_ids"]]
+    out += [dict(type="kit_host", value=h["host"], first_seen=h["first_seen"], last_seen=h["last_seen"], domains=h["domains"],
+                 listed=h["listed"], found_by_us=h["discovered"], cluster=h["cluster"] or "", status="", size=None, path="",
+                 source="urlscan", name="", tags="") for h in ind["hosts"]]
+    return out
+
+
+def write_iocs(conn, site_dir, now, ind=None):
+    """site/kit-iocs.csv + kit-iocs.json (the same rows). A file is rewritten only when its content changed (no timestamp inside:
+    the same data gives byte-identical files); generated_at = when the content last changed (meta). None when there is no IOC."""
+    import csv
+    import hashlib
+    import io
+    from pathlib import Path
+    from . import intel
+    ind = ind if ind is not None else indicators(conn)
+    rows = ioc_rows(ind) + intel.ioc_rows(conn)
+    if not rows:
+        return None
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(IOC_COLUMNS)
+    for r in rows:
+        w.writerow(["" if r[c] is None else r[c] for c in IOC_COLUMNS])
+    texts = ((IOC_CSV, buf.getvalue()), (IOC_JSON, json.dumps(rows, ensure_ascii=False, indent=1) + "\n"))
+    site = Path(site_dir)
+    site.mkdir(parents=True, exist_ok=True)
+    for name, text in texts:
+        p = site / name
+        if not (p.exists() and p.read_bytes() == text.encode("utf-8")):
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+    sig = hashlib.sha256("".join(t for _, t in texts).encode("utf-8")).hexdigest()
+    if meta_get(conn, "iocs:sig") != sig or not meta_get(conn, "iocs:at"):
+        meta_set(conn, "iocs:sig", sig)
+        meta_set(conn, "iocs:at", iso(now))
+        conn.commit()
+    counts = {}
+    for r in rows:
+        counts[r["type"]] = counts.get(r["type"], 0) + 1
+    return dict(csv=IOC_CSV, json=IOC_JSON, generated_at=meta_get(conn, "iocs:at"), counts=counts)
