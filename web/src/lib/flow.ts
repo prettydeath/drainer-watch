@@ -1,5 +1,6 @@
 // Money flow model (V7 hero): victims -> drainers -> payout wallets -> exchanges. Width = USD.
 import { mid } from './format'
+import { t } from '@/i18n/core'
 import type { Case } from './model'
 import type { Tier } from './types'
 import { chainLong } from './vocab'
@@ -32,17 +33,17 @@ export function buildFlow(cases: Case[], topN = 7, topW = 6) {
   const direct: { entity: string; v: number }[] = []
   live.forEach(c => {
     const cid = top.has(c.key) ? 'c:' + c.key : 'c:other'
-    node('v:' + c.chain, 0, 'Victims on ' + chainLong(c.chain))
-    if (cid === 'c:other') node(cid, 1, live.length - topN + ' other drainers')
+    node('v:' + c.chain, 0, t('flow.victimsOn', { chain: chainLong(c.chain) }))
+    if (cid === 'c:other') node(cid, 1, t('flow.otherDrainers', { n: live.length - topN }))
     else node(cid, 1, mid(c.address, 6, 4), { c, mono: true })
     link('v:' + c.chain, cid, c.usd, c.tier)
     const dl = c.vasp_links.filter(v => v.role === 'drainer' && v.usd)
     const straight = dl.reduce((s, v) => s + (v.usd || 0), 0)
     const st = Math.min(straight, c.usd * 0.5)
     if (st > 0) {
-      node('p:direct', 2, 'Direct from the drainer')
+      node('p:direct', 2, t('flow.direct'))
       link(cid, 'p:direct', st, c.tier)
-      dl.forEach(v => direct.push({ entity: v.entity || 'Unknown exchange', v: ((v.usd || 0) * st) / straight }))
+      dl.forEach(v => direct.push({ entity: v.entity || t('flow.unknownExchange'), v: ((v.usd || 0) * st) / straight }))
     }
     const rest = c.usd - st
     const ps = c.payouts.filter(p => p.wallet && p.wallet !== c.address && !PAYOUT_ROLES_SKIP.has(p.role))
@@ -54,7 +55,7 @@ export function buildFlow(cases: Case[], topN = 7, topW = 6) {
     }
     const tot = weights.reduce((s, w) => s + w, 0)
     if (!ps.length || tot <= 0) {
-      node('p:none', 2, 'No payout wallet seen')
+      node('p:none', 2, t('flow.noPayout'))
       link(cid, 'p:none', rest, c.tier)
       return
     }
@@ -80,7 +81,7 @@ export function buildFlow(cases: Case[], topN = 7, topW = 6) {
   wallets.forEach(([w]) => {
     if (keepW.has(w)) node('w:' + w, 2, mid(w, 6, 4), { mono: true })
   })
-  if (wallets.length > topW) node('p:other', 2, wallets.length - topW + ' other payout wallets')
+  if (wallets.length > topW) node('p:other', 2, t('flow.otherPayouts', { n: wallets.length - topW }))
   const seen = new Set<string>()
   const outW = new Map<string, Map<string, number>>()
   live.forEach(c =>
@@ -89,7 +90,7 @@ export function buildFlow(cases: Case[], topN = 7, topW = 6) {
       if (v.role !== 'payout' || !v.usd || seen.has(id)) return
       seen.add(id)
       const m = outW.get(v.subject) || new Map<string, number>()
-      const e = v.entity || 'Unknown exchange'
+      const e = v.entity || t('flow.unknownExchange')
       m.set(e, (m.get(e) || 0) + v.usd)
       outW.set(v.subject, m)
     }),
@@ -116,7 +117,7 @@ export function buildFlow(cases: Case[], topN = 7, topW = 6) {
     const x = L2.get(k) || { s: l.s, t: l.t, v: 0, tier: null }
     x.v += l.v
     L2.set(k, x)
-    node(l.t, 3, l.t === 'x:none' ? 'Not seen at an exchange' : l.t.slice(2))
+    node(l.t, 3, l.t === 'x:none' ? t('flow.notSeen') : l.t.slice(2))
   })
   const all = [...L2.values()].filter(l => l.v > 0.5)
   const vin = new Map<string, number>()

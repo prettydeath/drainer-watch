@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { addrUrl, arkhamUrl, hasExplorer, txUrl } from '@/lib/model'
 import { mid } from '@/lib/format'
+import { t } from '@/i18n/core'
 
 export const tv = (t: string | null | undefined) => (t ? 'var(--' + t.toLowerCase() + ')' : 'var(--flow)')
 
@@ -31,11 +32,11 @@ export function copyText(v: string) {
 }
 
 /** Short identifier: click copies the full value; optional explorer link. */
-export function Addr({ value, chain, h = 6, t = 4, link = false, className = '' }: {
+export function Addr({ value, chain, h = 6, t: tl = 4, link = false, className = '' }: {
   value: string | null | undefined; chain?: string; h?: number; t?: number; link?: boolean; className?: string
 }) {
   const [copied, setCopied] = useState(false)
-  if (!value) return <span className="muted">not visible</span>
+  if (!value) return <span className="muted">{t('sh.notVisible')}</span>
   const copy = (e: React.MouseEvent) => {
     e.stopPropagation()
     copyText(value)
@@ -44,11 +45,11 @@ export function Addr({ value, chain, h = 6, t = 4, link = false, className = '' 
   }
   return (
     <span className={'addr ' + className}>
-      <button type="button" className="mono addr-btn" title={value + ' (click to copy)'} aria-label={'Copy ' + value} onClick={copy}>
-        {copied ? 'copied' : mid(value, h, t)}
+      <button type="button" className="mono addr-btn" title={t('sh.clickCopy', { v: value })} aria-label={t('sh.copyAria', { v: value })} onClick={copy}>
+        {copied ? t('sh.copied') : mid(value, h, tl)}
       </button>
       {link && chain && hasExplorer(chain) ? (
-        <a className="addr-ext" href={addrUrl(chain, value)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} aria-label={'Open ' + value + ' in the explorer'}>↗</a>
+        <a className="addr-ext" href={addrUrl(chain, value)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} aria-label={t('sh.explorerAria', { v: value })}>↗</a>
       ) : null}
     </span>
   )
@@ -57,19 +58,19 @@ export function Addr({ value, chain, h = 6, t = 4, link = false, className = '' 
 /** Full identifier with copy and explorer buttons (case spread). */
 export function FullId({ value, chain, kind = 'address' }: { value: string | null | undefined; chain: string; kind?: 'address' | 'tx' }) {
   const [copied, setCopied] = useState(false)
-  if (!value) return <span className="full muted">not visible</span>
+  if (!value) return <span className="full muted">{t('sh.notVisible')}</span>
   return (
     <span className="fullid">
       <span className="full" data-full={value}>{value}</span>
       <span className="fullid-tools">
-        <button type="button" className="iconbtn" aria-label={'Copy ' + value} title="Copy" onClick={() => { copyText(value); setCopied(true); setTimeout(() => setCopied(false), 1200) }}>
-          {copied ? 'copied' : 'copy'}
+        <button type="button" className="iconbtn" aria-label={t('sh.copyAria', { v: value })} title={t('sh.copyTitle')} onClick={() => { copyText(value); setCopied(true); setTimeout(() => setCopied(false), 1200) }}>
+          {copied ? t('sh.copied') : t('sh.copy')}
         </button>
         {hasExplorer(chain) ? (
-          <a className="iconbtn" href={kind === 'tx' ? txUrl(chain, value) : addrUrl(chain, value)} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + value + ' in the explorer'}>explorer ↗</a>
+          <a className="iconbtn" href={kind === 'tx' ? txUrl(chain, value) : addrUrl(chain, value)} target="_blank" rel="noopener noreferrer" aria-label={t('sh.explorerAria', { v: value })}>{t('sh.explorer')}</a>
         ) : null}
         {kind === 'address' ? (
-          <a className="iconbtn" href={arkhamUrl(value)} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + value + ' in Arkham Intel'}>Arkham ↗</a>
+          <a className="iconbtn" href={arkhamUrl(value)} target="_blank" rel="noopener noreferrer" aria-label={t('sh.arkhamAria', { v: value })}>Arkham ↗</a>
         ) : null}
       </span>
     </span>
@@ -77,7 +78,7 @@ export function FullId({ value, chain, kind = 'address' }: { value: string | nul
 }
 
 export function Tx({ chain, tx, children }: { chain: string; tx: string | null | undefined; children?: React.ReactNode }) {
-  if (!tx) return <span className="muted">not visible</span>
+  if (!tx) return <span className="muted">{t('sh.notVisible')}</span>
   if (!hasExplorer(chain)) return <span className="mono" title={tx}>{children || mid(tx, 8, 6)}</span>
   return (
     <a className={'txlink' + (children ? '' : ' mono')} href={txUrl(chain, tx)} target="_blank" rel="noopener noreferrer" title={tx} onClick={e => e.stopPropagation()}>
@@ -88,7 +89,7 @@ export function Tx({ chain, tx, children }: { chain: string; tx: string | null |
 
 export function ThemeToggle({ theme, onToggle }: { theme: string; onToggle: () => void }) {
   return (
-    <button type="button" onClick={onToggle} className="theme-toggle" aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title="Toggle theme">
+    <button type="button" onClick={onToggle} className="theme-toggle" aria-label={theme === 'dark' ? t('sh.toLight') : t('sh.toDark')} title={t('sh.theme')}>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor" /></svg>
     </button>
   )

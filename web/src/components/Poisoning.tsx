@@ -1,4 +1,5 @@
-import { ago, plural } from '@/lib/format'
+import { ago, pl } from '@/lib/format'
+import { t } from '@/i18n/core'
 import type { Model } from '@/lib/model'
 import { chainShort } from '@/lib/vocab'
 import { Addr } from './shared'
@@ -13,12 +14,12 @@ export function Poisoning({ model }: { model: Model }) {
   return (
     <section className="sect" id="poisoning">
       <div className="sect-h">
-        <h2>Address poisoning</h2>
-        <p>{plural(n, 'address', 'addresses')} send look-alike or zero-value transfers so that a victim copies the wrong address later. A different scam from drainers: they are not in the case files or the totals above.</p>
+        <h2>{t('po.h')}</h2>
+        <p>{t('po.p', { n, addrs: pl('n.address', n) })}</p>
       </div>
       <div className="card ruled margin">
         <table className="ledger">
-          <thead><tr><th>Address</th><th>Chain</th><th>Targets</th><th>Last seen</th></tr></thead>
+          <thead><tr><th>{t('po.address')}</th><th>{t('po.chain')}</th><th>{t('po.targets')}</th><th>{t('po.last')}</th></tr></thead>
           <tbody>
             {rows.slice(0, SHOWN).map(r => (
               <tr key={r.chain + ':' + r.address}>
@@ -30,7 +31,7 @@ export function Poisoning({ model }: { model: Model }) {
             ))}
           </tbody>
         </table>
-        {n > SHOWN ? <p className="muted small">The {SHOWN} most recent of {n}; the full list is in data.json.</p> : null}
+        {n > SHOWN ? <p className="muted small">{t('po.more', { shown: SHOWN, n })}</p> : null}
       </div>
     </section>
   )

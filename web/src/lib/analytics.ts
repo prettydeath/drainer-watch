@@ -2,18 +2,22 @@
 // Per-drainer totals (usd, victims, drains, first_seen, last_seen) come from contracts[] and cover the full history;
 // drain-level views (unpriced counts, timeline dots, per-chain series, window recipients) use drains[], which render.py
 // caps at the latest MAX_DRAINS rows.
-import { DAY, H, toMs } from './format'
+import { DAY, H, fmtDec, toMs } from './format'
+import { t } from '@/i18n/core'
 import { tokenSymbol, type Case, type DrainRow, type Model } from './model'
 import type { Freezable } from './types'
 import type { Payout, Tier } from './types'
 import { TIER_RANK } from './vocab'
 
 export type WindowKey = '24h' | '7d' | '30d' | 'all'
+// label and phrase are getters so they follow the current language
+const win = (key: WindowKey, ms: number) => ({
+  key, ms,
+  get label() { return t(('win.' + key) as 'win.24h') },
+  get phrase() { return t(('winp.' + key) as 'winp.24h') },
+})
 export const WINDOWS: { key: WindowKey; label: string; ms: number; phrase: string }[] = [
-  { key: '24h', label: '24 hours', ms: DAY, phrase: 'in the last 24 hours' },
-  { key: '7d', label: '7 days', ms: 7 * DAY, phrase: 'in the last 7 days' },
-  { key: '30d', label: '30 days', ms: 30 * DAY, phrase: 'in the last 30 days' },
-  { key: 'all', label: 'All time', ms: Infinity, phrase: 'at any time' },
+  win('24h', DAY), win('7d', 7 * DAY), win('30d', 30 * DAY), win('all', Infinity),
 ]
 export const windowOf = (k: WindowKey) => WINDOWS.find(w => w.key === k) || WINDOWS[1]
 
@@ -50,7 +54,7 @@ export function exposureOf(c: Case): Exposure[] {
     const id = (v.tx || '') + v.counterparty
     if (seen.has(id)) return
     seen.add(id)
-    const k = v.entity || 'Unnamed exchange'
+    const k = v.entity || t('an.unnamedExchange')
     const e = m.get(k) || { entity: k, usd: 0, links: 0 }
     e.usd += v.usd || 0
     e.links++
@@ -224,12 +228,12 @@ export function toCSV(rows: DrainerRow[]): string {
 
 /** Human duration: "3 h", "2 d 4 h", "41 d". */
 export function fmtDuration(ms: number) {
-  if (!Number.isFinite(ms)) return 'unknown'
-  if (ms < 60e3) return 'under 1 min'
-  if (ms < H) return Math.round(ms / 60e3) + ' min'
-  if (ms < DAY) return Math.round(ms / H) + ' h'
+  if (!Number.isFinite(ms)) return t('fmt.unknown')
+  if (ms < 60e3) return t('dur.underMin')
+  if (ms < H) return t('dur.min', { n: Math.round(ms / 60e3) })
+  if (ms < DAY) return t('dur.h', { n: Math.round(ms / H) })
   const d = Math.floor(ms / DAY), h = Math.round((ms - d * DAY) / H)
-  return d >= 10 || !h ? d + ' d' : d + ' d ' + h + ' h'
+  return d >= 10 || !h ? t('dur.d', { n: d }) : t('dur.dh', { d, h })
 }
 
 /* ---- tab routing ---- */
@@ -263,7 +267,7 @@ export const isUnlimited = (a: string | number | null | undefined) => {
   return Number.isFinite(n) && n >= 2 ** 128
 }
 export const fmtAllowance = (a: string | number | null | undefined) =>
-  a == null || a === '' ? 'unknown' : isUnlimited(a) ? 'unlimited' : Number.isFinite(Number(a)) ? Number(a).toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(a)
+  a == null || a === '' ? t('fmt.unknown') : isUnlimited(a) ? t('fmt.unlimited') : Number.isFinite(Number(a)) ? fmtDec(Number(a)) : String(a)
 /** Open allowances across every case; null when no contract in data.json carries the field yet. */
 export function atRisk(model: Model): AtRisk[] | null {
   if (!model.cases.some(c => Array.isArray(c.open_allowances))) return null
@@ -318,7 +322,7 @@ export function freezeSummary(model: Model): FreezeSummary | null {
   const by = new Map<string, number>()
   const tot = model.data.freezable_total
   if (tot && Object.keys(tot).length) Object.entries(tot).forEach(([k, v]) => by.set(k, Number(v) || 0))
-  else open.forEach(f => { const k = f.issuer || 'Unknown issuer'; by.set(k, (by.get(k) || 0) + (f.usd || 0)) })
+  else open.forEach(f => { const k = f.issuer || t('an.unknownIssuer'); by.set(k, (by.get(k) || 0) + (f.usd || 0)) })
   const byIssuer = [...by.entries()].filter(e => e[1] > 0).sort((a, b) => b[1] - a[1])
   const checked = rows.map(f => toMs(f.checked_at)).filter(Number.isFinite)
   return {
@@ -334,12 +338,12 @@ export function freezeSummary(model: Model): FreezeSummary | null {
 /** Short per-row hint (table cell). */
 export function freezeHintShort(issuer: string | null | undefined, symbol?: string | null) {
   const s = (issuer || '') + ' ' + (symbol || '')
-  return /tether|usdt/i.test(s) ? 'Tether: law-enforcement request' : /circle|usdc|eurc/i.test(s) ? 'Circle: law-enforcement request' : 'Issuer compliance, via law enforcement'
+  return /tether|usdt/i.test(s) ? t('hint.tetherShort') : /circle|usdc|eurc/i.test(s) ? t('hint.circleShort') : t('hint.otherShort')
 }
 /** Neutral one-line hint on how a freeze is usually requested; no links we cannot verify. */
 export function freezeHint(issuer: string | null | undefined, symbol?: string | null) {
   const s = (issuer || '') + ' ' + (symbol || '')
-  if (/tether|usdt/i.test(s)) return 'Tether acts on requests from law enforcement, sent through its law-enforcement request channel.'
-  if (/circle|usdc|eurc/i.test(s)) return 'Circle reviews freeze requests for USDC that come from law enforcement.'
-  return 'The issuer’s compliance team decides on freezes; requests usually come from law enforcement.'
+  if (/tether|usdt/i.test(s)) return t('hint.tether')
+  if (/circle|usdc|eurc/i.test(s)) return t('hint.circle')
+  return t('hint.other')
 }

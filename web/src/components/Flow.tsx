@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { animate, createMotionPath, createScope } from 'animejs'
 import { buildFlow, layoutFlow } from '@/lib/flow'
 import { fmtUSD } from '@/lib/format'
+import { t } from '@/i18n/core'
 import type { Case } from '@/lib/model'
 import { TIER_NAME } from '@/lib/vocab'
 import { reduceMotion, tv } from './shared'
@@ -23,6 +24,41 @@ export function Flow({ cases, onOpen }: { cases: Case[]; onOpen: (c: Case) => vo
   }, [])
   const model = useMemo(() => buildFlow(cases), [cases])
   const lay = useMemo(() => layoutFlow(model, W, HEIGHT), [model, W])
+
+  // a payout-column label that runs into an exchange-column label (long names, e.g. 'Direct from the drainer' next to
+  // 'Not seen at an exchange', or their longer Ukrainian forms) puts its value on a second line instead of overlapping
+  useLayoutEffect(() => {
+    const root = svg.current
+    if (!root) return
+    const c2 = [...root.querySelectorAll<SVGTextElement>('text[data-col="2"]')]
+    const c3 = [...root.querySelectorAll<SVGTextElement>('text[data-col="3"]')]
+    const hit = (a: DOMRect, b: DOMRect) => a.right > b.left && b.right > a.left && a.top < b.bottom && b.top < a.bottom
+    c2.forEach(el => {
+      const v = el.querySelector('tspan.v')
+      el.setAttribute('dy', '0.35em')
+      v?.removeAttribute('x')
+      v?.removeAttribute('dy')
+      v?.setAttribute('dx', '6')
+      const r = el.getBoundingClientRect()
+      if (!v || !r.width || !c3.some(o => hit(r, o.getBoundingClientRect()))) return
+      el.setAttribute('dy', '-0.2em')
+      v.setAttribute('x', el.getAttribute('x') || '0')
+      v.setAttribute('dx', '0')
+      v.setAttribute('dy', '1.15em')
+    })
+    // still touching (narrow screens): move the exchange-column label just above or below its node, whichever is free
+    c3.forEach(el => {
+      if (el.dataset.dy0 === undefined) el.dataset.dy0 = el.getAttribute('dy') || '0.35em'
+      el.setAttribute('dy', el.dataset.dy0)
+      const others = () => [...c2, ...c3.filter(o => o !== el)].map(o => o.getBoundingClientRect())
+      if (!others().some(o => hit(el.getBoundingClientRect(), o))) return
+      for (const dy of ['-0.75em', '1.45em', '-1.85em', '2.55em']) {
+        el.setAttribute('dy', dy)
+        if (!others().some(o => hit(el.getBoundingClientRect(), o))) return
+      }
+      el.setAttribute('dy', el.dataset.dy0)
+    })
+  })
 
   useEffect(() => {
     const root = svg.current
@@ -55,12 +91,12 @@ export function Flow({ cases, onOpen }: { cases: Case[]; onOpen: (c: Case) => vo
   if (!lay.nodes.length) return null
   return (
     <div className="flow-scroll" ref={box}>
-      <div className="flow-cols"><div>Victims</div><div>Drainers</div><div>Payout wallets</div><div>Exchanges</div></div>
-      <svg ref={svg} className="flow" width={W} height={HEIGHT + 4} viewBox={`0 -2 ${W} ${HEIGHT + 4}`} role="img" aria-label="Flow of drained money from victims to drainers, payout wallets and exchanges">
+      <div className="flow-cols"><div>{t('flow.colVictims')}</div><div>{t('flow.colDrainers')}</div><div>{t('flow.colPayouts')}</div><div>{t('flow.colExchanges')}</div></div>
+      <svg ref={svg} className="flow" width={W} height={HEIGHT + 4} viewBox={`0 -2 ${W} ${HEIGHT + 4}`} role="img" aria-label={t('flow.aria')}>
         <g>
           {lay.links.map((l, i) => (
             <path key={l.s + '>' + l.t} data-l={i} className={'lnk' + (hi && (hi === l.s || hi === l.t) ? ' hi' : '')} d={l.d} stroke={l.S.col === 0 ? tv(l.tier) : 'var(--flow)'} strokeWidth={l.w}>
-              <title>{l.S.label + ' to ' + l.T.label + ': ' + fmtUSD(l.v)}</title>
+              <title>{t('flow.linkTitle', { from: l.S.label, to: l.T.label, usd: fmtUSD(l.v) })}</title>
             </path>
           ))}
         </g>
@@ -70,10 +106,10 @@ export function Flow({ cases, onOpen }: { cases: Case[]; onOpen: (c: Case) => vo
           return (
             <g key={n.id} className={'node' + (c ? ' click' : '')} data-flow-node={c ? c.key : undefined} onMouseEnter={() => setHi(n.id)} onMouseLeave={() => setHi(null)}
               onClick={c ? () => onOpen(c) : undefined} tabIndex={c ? 0 : undefined} role={c ? 'button' : undefined}
-              aria-label={c ? 'Open case ' + c.caseNo + ', ' + c.address : undefined}
+              aria-label={c ? t('flow.nodeAria', { no: c.caseNo, address: c.address }) : undefined}
               onKeyDown={c ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(c) } } : undefined}>
               <rect x={n.x} y={n.y} width={lay.nw} height={n.h} rx={1.5} style={c ? { fill: tv(c.tier) } : undefined} />
-              <text x={n.col === 3 ? n.x - 8 : n.x + lay.nw + 8} y={n.y + n.h / 2} dy="0.35em" textAnchor={n.col === 3 ? 'end' : 'start'} className={n.mono ? 'mono' : ''}>
+              <text data-col={n.col} x={n.col === 3 ? n.x - 8 : n.x + lay.nw + 8} y={n.y + n.h / 2} dy="0.35em" textAnchor={n.col === 3 ? 'end' : 'start'} className={n.mono ? 'mono' : ''}>
                 {n.label}
                 <tspan className="v" dx="6" style={{ fontFamily: 'var(--font-serif)' }}>{fmtUSD(n.v, true)}</tspan>
               </text>

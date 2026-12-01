@@ -1,9 +1,12 @@
 // Human names and one-line explanations. Generated at build time from drainerwatch/template.html (scripts/vocab.mjs).
+// Ukrainian: i18n/vocab.uk.ts, keyed by the same keys; an entry missing there falls back to English.
 import vocab from '@/generated/vocab.json'
+import { getLang, t } from '@/i18n/core'
+import { VOCAB_UK } from '@/i18n/vocab.uk'
 import type { Tier } from './types'
 
 type Pair = [string, string]
-const V = vocab as unknown as {
+interface Vocab {
   TIERS: Record<Tier, Pair>
   LABELS: Record<string, Pair>
   FAMILIES: Record<string, Pair>
@@ -13,13 +16,21 @@ const V = vocab as unknown as {
   SUBJ: Record<string, string>
   NATIVE: Record<string, string>
 }
+const V = vocab as unknown as Vocab
+export const VOCAB_EN = V
+type Section = keyof Vocab
+/** entry in the current language, English per entry when the Ukrainian dictionary lacks it */
+function get(sec: Section, k: string): unknown {
+  const uk = getLang() === 'uk' ? (VOCAB_UK[sec] as Record<string, unknown>)[k] : undefined
+  return uk ?? (V[sec] as Record<string, unknown>)[k]
+}
 
-// plain names shown to readers; T1/T2/T3 stay internal codes in data.json
-export const TIER_NAME: Record<Tier, string> = { T1: 'Confirmed', T2: 'Likely', T3: 'Suspicious' }
+// plain names shown to readers; T1/T2/T3 stay internal codes in data.json (getters: they follow the current language)
+export const TIER_NAME: Record<Tier, string> = {
+  get T1() { return t('tier.T1') }, get T2() { return t('tier.T2') }, get T3() { return t('tier.T3') },
+}
 export const TIER_BLURB: Record<Tier, string> = {
-  T1: 'proven drainer: kit code or a theft confirmed on chain',
-  T2: 'very likely a drainer, short of full proof',
-  T3: 'looks like a drainer, not confirmed; may be a legitimate service',
+  get T1() { return t('tierBlurb.T1') }, get T2() { return t('tierBlurb.T2') }, get T3() { return t('tierBlurb.T3') },
 }
 export const TIER_ORDER: Tier[] = ['T1', 'T2', 'T3']
 export const TIER_RANK: Record<string, number> = { T1: 1, T2: 2, T3: 3 }
@@ -31,39 +42,52 @@ const human = (k: string) => {
 
 /** replace internal tier codes in prose with the plain names */
 export const plainTiers = (s: string) =>
-  s.replace(/\bT1\b/g, 'Confirmed').replace(/\bT2\b/g, 'Likely').replace(/\bT3\b/g, 'Suspicious')
+  s.replace(/\bT1\b/g, TIER_NAME.T1).replace(/\bT2\b/g, TIER_NAME.T2).replace(/\bT3\b/g, TIER_NAME.T3)
 
-export const TIERS: Record<string, Pair> = Object.fromEntries(
-  Object.entries(V.TIERS).map(([k, [, d]]) => [k, [TIER_NAME[k as Tier] ?? k, plainTiers(d)] as Pair]))
+const tierPair = (k: Tier): Pair => [TIER_NAME[k], plainTiers((get('TIERS', k) as Pair | undefined)?.[1] || '')]
+export const TIERS: Record<string, Pair> = {
+  get T1() { return tierPair('T1') }, get T2() { return tierPair('T2') }, get T3() { return tierPair('T3') },
+}
 
 export const labelInfo = (l: string): Pair => {
-  const p = V.LABELS[l] || [human(l), 'Detector label without a published description yet; see the method notes in the repository.']
+  const p = (get('LABELS', l) as Pair | undefined) || [human(l), t('vocab.noDesc')]
   return [plainTiers(p[0]), plainTiers(p[1])]
 }
 
 export const famName = (f: string | null | undefined) =>
-  !f ? 'Unattributed' : V.FAMILIES[f] ? V.FAMILIES[f][0] : /^f_/.test(f) ? 'Code family ' + f.slice(2) : human(f)
+  !f ? t('vocab.unattributed') : V.FAMILIES[f] ? (get('FAMILIES', f) as Pair)[0] : /^f_/.test(f) ? t('vocab.codeFamily', { h: f.slice(2) }) : human(f)
 
 /** where a family's human name comes from (data.json family_name_source) */
-export const FAM_SOURCE: Record<string, string> = {
-  kit: 'kit', contract_name: 'self-named', token_name: 'named by its token', functions: 'named by its functions', hash: 'code hash only',
+export const FAM_SOURCE = ['kit', 'contract_name', 'token_name', 'functions', 'hash']
+export const famSourceNote = (src: string | null | undefined) =>
+  (src ? (FAM_SOURCE.includes(src) ? t(('src.' + src) as 'src.kit') : src.replace(/_/g, ' ')) : null)
+
+/** Ukrainian for the backend's generated family names ('a/b contract', 'Unnamed code family 3f2a1c'); free names stay as they are */
+export function trFamilyName(name: string) {
+  if (getLang() !== 'uk') return name
+  let m = /^Unnamed code family ([0-9a-f]+)$/i.exec(name)
+  if (m) return 'Безіменна родина коду ' + m[1]
+  m = /^(\S+) contract$/.exec(name)
+  if (m) return 'контракт ' + m[1]
+  return name
 }
-export const famSourceNote = (src: string | null | undefined) => (src ? FAM_SOURCE[src] || src.replace(/_/g, ' ') : null)
 /** primary family label: family_name when the data has it (except a bare hash), else the vocab name of the hash */
 export const famLabel = (hash: string | null | undefined, name?: string | null, src?: string | null) =>
-  name && name.trim() && src !== 'hash' && name !== hash ? name.trim() : famName(hash)
+  name && name.trim() && src !== 'hash' && name !== hash ? trFamilyName(name.trim()) : famName(hash)
 
 export const famBlurb = (f: string | null | undefined) =>
   !f
-    ? 'No kit fingerprint matched yet; grouped here until a family is found.'
+    ? t('vocab.blurbNone')
     : V.FAMILIES[f]
-      ? V.FAMILIES[f][1]
-      : 'Contracts sharing one opcode skeleton or function set.'
+      ? (get('FAMILIES', f) as Pair)[1]
+      : t('vocab.blurbHash')
 
-export const roleInfo = (r: string | null | undefined): Pair => V.ROLES[r || ''] || [human(r || 'unknown'), 'Payout role.']
-export const viaText = (v: string | null | undefined) => V.VIA[v || 'unknown'] || human(v || 'unknown')
-export const kindText = (k: string) => V.KIND[k] || human(k)
-export const nativeOf = (ch: string) => V.NATIVE[ch] || ch.toUpperCase()
+export const roleInfo = (r: string | null | undefined): Pair => (get('ROLES', r || '') as Pair | undefined) || [human(r || 'unknown'), t('vocab.payoutRole')]
+export const viaText = (v: string | null | undefined) => (get('VIA', v || 'unknown') as string | undefined) || human(v || 'unknown')
+export const kindText = (k: string) => (get('KIND', k) as string | undefined) || human(k)
+export const nativeOf = (ch: string) => (get('NATIVE', ch) as string | undefined) || ch.toUpperCase()
+/** method axis name (METHOD_AXES keys stay English) in the current language */
+export const axisName = (a: string) => t(('axis.' + a) as 'axis.Approve')
 
 export const CHAIN_SHORT: Record<string, string> = { eth: 'ETH', bsc: 'BSC', base: 'Base', tron: 'TRON' }
 export const CHAIN_LONG: Record<string, string> = { eth: 'Ethereum', bsc: 'BNB Chain', base: 'Base', tron: 'TRON' }

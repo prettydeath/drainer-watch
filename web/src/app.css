@@ -120,7 +120,7 @@ svg.scope { width: 100%; min-width: 340px; height: auto; display: block; }
 .act .ring7 { height: 92px; position: relative; }
 .act .ring7 .c { position: absolute; inset: 0; display: grid; place-items: center; }
 .members { border-top: 1px solid var(--rule); margin-top: 4px; }
-.member { display: grid; grid-template-columns: 5.8em minmax(0, 1fr) auto; gap: 8px; align-items: center; line-height: 28px; border-bottom: 1px solid var(--rule); cursor: pointer; font-size: 14px; }
+.member { display: grid; grid-template-columns: 7.3em minmax(0, 1fr) auto; gap: 8px; align-items: center; line-height: 28px; border-bottom: 1px solid var(--rule); cursor: pointer; font-size: 14px; }
 .member:last-child { border-bottom: 0; }
 .member:hover { background: var(--muted); }
 .member .t { font-weight: 700; font-size: 13px; color: var(--tc); }
@@ -318,7 +318,7 @@ body { overflow-x: hidden; }
 .an-filters .csv { margin-left: auto; font-size: 13.5px; padding: 3px 10px; }
 .an-filters .csv:disabled { opacity: .5; cursor: default; }
 .ranked { padding: 12px 16px 8px; background-image: none; }
-.rank-wrap { overflow-x: auto; }
+.rank-wrap { overflow-x: auto; position: relative; }   /* keeps absolutely positioned .sr-only text inside the scroller */
 .ledger.rank { font-size: 14px; }
 .ledger.rank th { white-space: nowrap; vertical-align: bottom; }
 .ledger.rank td { vertical-align: top; line-height: 1.45; padding-top: 6px; padding-bottom: 6px; }
@@ -330,7 +330,7 @@ body { overflow-x: hidden; }
 .ledger.rank .xp { display: block; }
 .ledger.rank .who { min-width: 230px; }
 .ledger.rank .clu .mono { white-space: nowrap; }
-.ledger.rank .wrapc[data-l="Exchanges"] { min-width: 90px; }
+.ledger.rank .wrapc[data-col="exchanges"] { min-width: 90px; }
 .ledger.rank tr.row:focus-visible td { background: var(--muted); }
 .sorth { background: none; border: 0; padding: 0; font: inherit; font-style: italic; color: inherit; cursor: pointer; display: inline-flex; gap: 3px; align-items: baseline; }
 .sorth:hover { color: var(--foreground); }
@@ -442,9 +442,12 @@ svg.gantt { display: block; font-size: 11px; }
 .kits > * { min-width: 0; } .scope-card { max-width: 100%; } @media (max-width: 1180px) { .scope-card { max-width: min(620px, 100%); } }
 .fam-grid > * { min-width: 0; } .fam h3, .fam .famsrc, .file h3 { overflow-wrap: anywhere; }
 .wl-drainers th { white-space: nowrap; }
+html[lang="uk"] .wl-drainers th { white-space: normal; }
+#poisoning .ledger td:last-child { white-space: normal; }   /* '1 год тому' may wrap on a phone */
 
 /* phishing domains: shown as text, never as links */
-.dom-name { overflow-wrap: anywhere; }
+.dom-name { overflow-wrap: anywhere; flex-wrap: wrap; white-space: normal; max-width: 100%; }
+.dom-name .mono { white-space: normal; overflow-wrap: anywhere; min-width: 0; }   /* long domains break instead of widening the mobile card */
 .domchip { display: block; text-align: left; padding: 1px 0; }
 .dnsip + .dnsip { margin-top: 3px; }
 .dom-search { margin-left: 0; width: 280px; }
@@ -455,3 +458,19 @@ svg.gantt { display: block; font-size: 11px; }
   .tabl { font-size: 14.5px; padding: 5px 9px 6px; }
   .tabl[aria-selected="true"] { padding: 4px 8px 8px; }
 }
+
+/* the tier column fits the longest tier name in either language ("Підтверджений"); radar tick labels may use the
+   card padding (Ukrainian axis names are longer than the 164 px chart) */
+.fam .profile .recharts-surface { overflow: visible; }
+.member > span:nth-child(2) { min-width: 0; line-height: 1.35; padding: 4px 0; }   /* address + chain wrap instead of running into the time */
+html[lang="uk"] .member .t { font-size: 12px; }
+
+/* language switch (EN | УК) */
+.langsw { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; flex: none; }
+.langsw button { font: inherit; font-size: 13px; font-weight: 600; letter-spacing: .02em; min-width: 34px; height: 32px; padding: 0 8px; border: 0; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.langsw button + button { border-left: 1px solid var(--border); }
+.langsw button:hover { color: var(--foreground); background: var(--muted); }
+.langsw button[aria-pressed="true"] { color: var(--background); background: var(--foreground); }
+.langsw button:focus-visible { outline: 2px solid var(--ring, var(--foreground)); outline-offset: -2px; }
+@media (max-width: 640px) { .mast .brand { padding-right: 128px; } .mast .tools { gap: 8px; } }
+@media print { .langsw { display: none; } }

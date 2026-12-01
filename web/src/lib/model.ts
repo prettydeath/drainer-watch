@@ -1,6 +1,7 @@
 import { DAY } from './format'
+import { t } from '@/i18n/core'
 import type { ChainInfo, Contract, DataJson, Drain, Freezable, Tier } from './types'
-import { EOA_LABELS, METHOD_AXES, TIER_RANK, chainShort, famBlurb, famLabel, famName } from './vocab'
+import { EOA_LABELS, METHOD_AXES, TIER_RANK, chainShort, famBlurb, famLabel, famName, roleInfo } from './vocab'
 
 export interface DrainRow extends Drain { t: number; tier: Tier | null; key: string }
 export interface Case extends Contract {
@@ -70,7 +71,7 @@ function walletKind(c: Contract): boolean | null {
 export function caseTitle(c: Contract, isWallet: boolean | null) {
   if (c.family) return famLabel(c.family, c.family_name, c.family_name_source)
   if (c.contract_name) return c.contract_name
-  return isWallet ? 'Drainer wallet' : 'Unattributed drainer'
+  return isWallet ? t('title.wallet') : t('title.unattributed')
 }
 
 // vocab families are kit fingerprints; f_<hash> without a name is a bare code-hash group
@@ -164,7 +165,7 @@ export function buildModel(raw: DataJson): Model {
     if (c) { c.drainList.push(row); c.approvalOnly = false }
     return row
   })
-  cases.forEach(c => { if (c.approvalOnly && !c.family && !c.contract_name && !c.isWallet) c.title = 'Kit spender' })
+  cases.forEach(c => { if (c.approvalOnly && !c.family && !c.contract_name && !c.isWallet) c.title = t('title.kitSpender') })
   cases.sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier] || Date.parse(b.last_seen) - Date.parse(a.last_seen))
 
   // families (kit radar)
@@ -200,23 +201,23 @@ export function buildModel(raw: DataJson): Model {
     if (value) index.push({ v: norm(value), value, role, key })
   }
   cases.forEach(c => {
-    add(c.address, c.isWallet ? 'the flagged wallet' : 'the flagged contract', c.key)
-    c.payouts.forEach(p => add(p.wallet, 'payout wallet (' + p.role + ')', c.key))
-    add(c.deployer.address, 'deployer', c.key)
-    add(c.deployer.factory, 'factory', c.key)
-    add(c.deployer.funder, 'funded the deployer', c.key)
-    add(c.deployer.tx, 'creation transaction', c.key)
+    add(c.address, c.isWallet ? t('role.flaggedWallet') : t('role.flaggedContract'), c.key)
+    c.payouts.forEach(p => add(p.wallet, t('role.payout', { role: roleInfo(p.role)[0].toLowerCase() }), c.key))
+    add(c.deployer.address, t('role.deployer'), c.key)
+    add(c.deployer.factory, t('role.factory'), c.key)
+    add(c.deployer.funder, t('role.funder'), c.key)
+    add(c.deployer.tx, t('role.creation'), c.key)
     c.vasp_links.forEach(v => {
-      add(v.counterparty, (v.entity || 'exchange') + (v.kind === 'deposit_sweep' ? ' deposit address' : ' address'), c.key)
-      add(v.tx, 'transaction to ' + (v.entity || 'an exchange'), c.key)
+      add(v.counterparty, t(v.kind === 'deposit_sweep' ? 'role.depositOf' : 'role.addressOf', { entity: v.entity || t('role.exchange') }), c.key)
+      add(v.tx, t('role.txTo', { entity: v.entity || t('role.anExchange') }), c.key)
     })
-    c.evidence.forEach(e => add(e.tx, 'evidence transaction', c.key))
+    c.evidence.forEach(e => add(e.tx, t('role.evidenceTx'), c.key))
   })
   drains.forEach(d => {
     if (!byKey.has(d.key)) return
-    add(d.victim, 'victim', d.key)
-    add(d.recipient, 'received a drain', d.key)
-    add(d.tx, 'drain transaction', d.key)
+    add(d.victim, t('role.victim'), d.key)
+    add(d.recipient, t('role.received'), d.key)
+    add(d.tx, t('role.drainTx'), d.key)
   })
 
   // headline: only confirmed and likely subjects (suspicious leads such as custodial sweeps stay out, as in render.py)
@@ -253,7 +254,7 @@ export function buildModel(raw: DataJson): Model {
     g.rows.push(f)
     if (!f.already_frozen) g.usd += f.usd || 0
     freezeByCase.set(k, g)
-    add(f.address, 'holds freezable ' + (f.symbol || 'stablecoins'), k)
+    add(f.address, t('role.holds', { sym: f.symbol || t('role.stablecoins') }), k)
   })
   return { data, now, cases, byKey, drains, chains, fams, index, headline, freezable, freezeByCase }
 }

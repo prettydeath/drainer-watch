@@ -3,17 +3,20 @@ import { animate, createScope, scrambleText, stagger } from 'animejs'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
-import { DAY, H, fmtDay, fmtStamp, fmtTime, fmtUSD, plural } from '@/lib/format'
+import { DAY, H, usdAxisW, fmtDay, fmtStamp, fmtTime, fmtUSD, pl } from '@/lib/format'
+import { t } from '@/i18n/core'
+import { tr } from '@/i18n/react'
+import { trConfidence } from '@/i18n/data'
 import type { Case, Model } from '@/lib/model'
 import { walletFile, type WalletFile } from '@/lib/wallet'
 import { TIER_NAME, chainLong, chainShort, kindText, labelInfo, roleInfo } from '@/lib/vocab'
 import { Addr, FullId, Tx, reduceMotion, tv } from './shared'
 
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
-const cfg = {
-  cum: { label: 'Received so far', color: 'var(--tc)' },
-  n: { label: 'Drains in the period', color: 'var(--chart-2)' },
-} satisfies ChartConfig
+const cfg = () => ({
+  cum: { label: t('ws.cum'), color: 'var(--tc)' },
+  n: { label: t('ws.n'), color: 'var(--chart-2)' },
+}) satisfies ChartConfig
 
 function Inflows({ w, now }: { w: WalletFile; now: number }) {
   const rows = useMemo(() => {
@@ -41,25 +44,25 @@ function Inflows({ w, now }: { w: WalletFile; now: number }) {
     data.unshift({ t: first - size, cum: 0, n: 0 })          // start from zero before the first inflow
     return { data, size }
   }, [w, now])
-  if (!rows.data.length) return <p className="muted">No inflow from a drain is on record for this wallet{w.full ? '' : ' in the latest published drains'}.</p>
+  if (!rows.data.length) return <p className="muted">{t('ws.noInflow', { lim: w.full ? '' : t('ws.limPublished') })}</p>
   const fx = (v: number) => (rows.size === H ? fmtTime(v) : fmtDay(v))
   return (
     <>
-      <ChartContainer config={cfg} className="aspect-auto h-[190px] w-full" style={{ marginLeft: -6 }} initialDimension={{ width: 460, height: 190 }}>
+      <ChartContainer config={cfg()} className="aspect-auto h-[190px] w-full" style={{ marginLeft: -6 }} initialDimension={{ width: 460, height: 190 }}>
         <LineChart accessibilityLayer data={rows.data} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid vertical={false} strokeDasharray="2 4" />
-          <XAxis dataKey="t" tickFormatter={fx} tickLine={false} axisLine={{ stroke: 'var(--border)' }} minTickGap={28} />
-          <YAxis yAxisId="u" tickFormatter={v => fmtUSD(v, true)} tickLine={false} axisLine={false} width={52} tickCount={4} />
+          <XAxis dataKey="t" tickFormatter={fx} tickLine={false} axisLine={{ stroke: 'var(--border)' }} minTickGap={28} padding={{ left: 12, right: 12 }} />
+          <YAxis yAxisId="u" tickFormatter={v => fmtUSD(v, true)} tickLine={false} axisLine={false} width={usdAxisW(52)} tickCount={4} />
           <YAxis yAxisId="n" orientation="right" tickLine={false} axisLine={false} width={26} allowDecimals={false} tickCount={4} />
           <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, p) => { const t = (p?.[0]?.payload as { t: number })?.t; return rows.size === H ? fmtDay(t) + ', ' + fmtTime(t) + ' UTC' : fmtDay(t) }}
             formatter={(v, name) => (
-              <span className="flex w-full justify-between gap-3"><span className="muted">{name === 'cum' ? 'Received so far' : 'Drains in the period'}</span><b className="num">{name === 'cum' ? fmtUSD(Number(v)) : String(v)}</b></span>
+              <span className="flex w-full justify-between gap-3"><span className="muted">{name === 'cum' ? t('ws.cum') : t('ws.n')}</span><b className="num">{name === 'cum' ? fmtUSD(Number(v)) : String(v)}</b></span>
             )} />} />
           <Line yAxisId="u" dataKey="cum" type="stepAfter" stroke="var(--color-cum)" strokeWidth={2} dot={false} isAnimationActive={false} />
           <Line yAxisId="n" dataKey="n" type="monotone" stroke="var(--color-n)" strokeWidth={1} strokeDasharray="3 3" dot={{ r: 2.5, fill: 'var(--color-n)', strokeWidth: 0 }} isAnimationActive={false} />
         </LineChart>
       </ChartContainer>
-      <div className="meta">Solid line: drain money received so far; dotted: drains per {rows.size === H ? 'hour' : 'day'}, right scale.{w.full ? (w.nIn > w.inflows.length ? ' Drawn from the latest ' + w.inflows.length + ' of ' + w.nIn + ' inflows.' : '') : ' Drawn from the latest published drains only.'}</div>
+      <div className="meta">{t('ws.meta', { unit: rows.size === H ? t('ws.hour') : t('ws.day'), tail: w.full ? (w.nIn > w.inflows.length ? t('ws.drawnLatest', { k: w.inflows.length, n: w.nIn }) : '') : t('ws.drawnPublished') })}</div>
     </>
   )
 }
@@ -93,7 +96,7 @@ export default function WalletSpread({ chain, address, model, onClose, onOpen }:
     return () => scope.revert()
   }, [w, chain])
 
-  const roleName = w.roles.length ? roleInfo(w.roles[0])[0] : 'Linked'
+  const roleName = w.roles.length ? roleInfo(w.roles[0])[0] : t('ws.linked')
   const strong = w.drainers.filter(d => (d.c?.tier || d.tier) && (d.c?.tier || d.tier) !== 'T3')
   const traceable = w.holdings.filter(r => !r.f.already_frozen).reduce((s, r) => s + r.traceable, 0)
   const held = w.holdings.filter(r => !r.f.already_frozen).reduce((s, r) => s + (r.f.usd || 0), 0)
@@ -110,104 +113,104 @@ export default function WalletSpread({ chain, address, model, onClose, onOpen }:
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="scrim">
           <DialogPrimitive.Content ref={ref} className="spread" aria-describedby={undefined} style={{ '--tc': tv(w.bestTier) } as React.CSSProperties} data-wallet={w.key}>
-            <DialogPrimitive.Close className="closex" aria-label="Close file">✕</DialogPrimitive.Close>
+            <DialogPrimitive.Close className="closex" aria-label={t('cs.close')}>✕</DialogPrimitive.Close>
             <section className="page left">
-              <div className="meta">Wallet file DW-W-{chainShort(chain).toUpperCase().slice(0, 3)}-{w.address.slice(-4).toUpperCase()}{Number.isFinite(w.firstIn) ? ', first drain money ' + fmtStamp(w.firstIn) : ''}</div>
-              <DialogPrimitive.Title asChild><h2>{roleName} wallet on {chainLong(chain)}</h2></DialogPrimitive.Title>
+              <div className="meta">{t('ws.fileNo', { no: 'DW-W-' + chainShort(chain).toUpperCase().slice(0, 3) + '-' + w.address.slice(-4).toUpperCase() })}{Number.isFinite(w.firstIn) ? t('ws.firstMoney', { when: fmtStamp(w.firstIn) }) : ''}</div>
+              <DialogPrimitive.Title asChild><h2>{t('ws.title', { role: roleName, chain: chainLong(chain) })}</h2></DialogPrimitive.Title>
               <div className="verdict">
-                {w.bestTier ? <span className="big">linked to {w.bestTier} {TIER_NAME[w.bestTier].toLowerCase()}</span> : <span className="big">no tracked drainer</span>}
-                <span className="meta">{w.roles.length ? w.roles.map(r => roleInfo(r)[0].toLowerCase()).join(', ') : 'role not recorded'}</span>
+                {w.bestTier ? <span className="big">{t('ws.linkedTo', { code: w.bestTier, tier: TIER_NAME[w.bestTier].toLowerCase() })}</span> : <span className="big">{t('ws.noTracked')}</span>}
+                <span className="meta">{w.roles.length ? w.roles.map(r => roleInfo(r)[0].toLowerCase()).join(', ') : t('ws.noRole')}</span>
               </div>
               {w.known ? (
                 <p>
-                  {w.drainers.length ? <>Receives money for {plural(w.drainers.length, 'tracked drainer')}{strong.length ? <> ({strong.length} confirmed or likely)</> : null}. </> : null}
-                  {w.nIn ? <>It received <b>{fmtUSD(w.totalIn)}</b> in {plural(w.nIn, 'drain')}{Number.isFinite(w.firstIn) ? <> between {fmtDay(w.firstIn)} and {fmtDay(w.lastIn)}</> : null}{w.full ? '' : ' (latest published drains only)'}. </> : <>No drain money sent straight to it is on record{w.full ? '' : ' in the latest published drains'}. </>}
-                  {w.clusters.filter(c => c.shared).map(c => <span key={c.cluster}>Shared payout wallet of operator cluster <span className="mono small">{c.cluster}</span> ({plural(c.members, 'drainer')}). </span>)}
-                  <span className="muted">Payout roles are inferred from share size; a wallet can also hold money from other, possibly legitimate, sources.</span>
+                  {w.drainers.length ? t('ws.receives', { drainers: pl('n.trackedDrainer', w.drainers.length), strong: strong.length ? t('ws.strong', { n: strong.length }) : '' }) : null}
+                  {w.nIn ? tr('ws.received', { usd: <b>{fmtUSD(w.totalIn)}</b>, drains: pl('n.drain', w.nIn), nd: w.nIn, between: Number.isFinite(w.firstIn) ? t('ws.between', { from: fmtDay(w.firstIn), to: fmtDay(w.lastIn) }) : '', lim: w.full ? '' : t('ws.limOnly') }) : t('ws.noDirect', { lim: w.full ? '' : t('ws.limPublished') })}
+                  {w.clusters.filter(c => c.shared).map(c => <span key={c.cluster}>{tr('ws.sharedOf', { cl: <span className="mono small">{c.cluster}</span>, drainers: pl('n.drainer', c.members) })}</span>)}
+                  <span className="muted">{t('ws.rolesNote')}</span>
                 </p>
-              ) : <p className="muted">This wallet has no record in the current data: it is not a payout wallet, recipient or holder of any tracked drainer.</p>}
+              ) : <p className="muted">{t('ws.unknown')}</p>}
 
-              <h4>Holdings that can be frozen</h4>
-              {!model.freezable ? <p className="muted">Not computed yet for this data.</p> : w.holdings.length ? (
+              <h4>{t('ws.holdings')}</h4>
+              {!model.freezable ? <p className="muted">{t('cs.notComputed')}</p> : w.holdings.length ? (
                 <>
                   <ul className="links">{w.holdings.map((r, i) => (
                     <li key={i}>
-                      <b>{r.f.usd == null ? 'unpriced' : fmtUSD(r.f.usd)}</b> <span>{r.f.symbol}</span><span className="muted small">{r.f.issuer || ''}</span>
-                      {r.f.already_frozen ? <span className="badge-frozen">already frozen</span> : <span className="muted small">not frozen</span>}
-                      {r.f.checked_at ? <span className="muted small">checked {fmtStamp(r.f.checked_at)}</span> : null}
+                      <b>{r.f.usd == null ? t('fmt.unpriced') : fmtUSD(r.f.usd)}</b> <span>{r.f.symbol}</span><span className="muted small">{r.f.issuer || ''}</span>
+                      {r.f.already_frozen ? <span className="badge-frozen">{t('cs.frozen')}</span> : <span className="muted small">{t('ws.notFrozen')}</span>}
+                      {r.f.checked_at ? <span className="muted small">{t('cs.checked', { when: fmtStamp(r.f.checked_at) })}</span> : null}
                     </li>
                   ))}</ul>
                   {held > 0 ? (
-                    <p className="meta">Traceable to drains: <b>{fmtUSD(traceable)}</b> of {fmtUSD(held)}. Traceable is the part of the balance its linked drainer is known to have taken; {held > traceable ? <><b>{fmtUSD(held - traceable)}</b> is not traced to drains and may come from elsewhere. Verify before requesting a freeze.</> : 'the whole balance is covered.'}</p>
+                    <p className="meta">{tr('ws.traceable', { t: <b>{fmtUSD(traceable)}</b>, held: fmtUSD(held), rest: held > traceable ? tr('ws.untraced', { u: <b>{fmtUSD(held - traceable)}</b> }) : t('ws.covered') })}</p>
                   ) : null}
                 </>
-              ) : <p className="muted">No freezable stablecoin balance at the last check.</p>}
+              ) : <p className="muted">{t('ws.noHoldings')}</p>}
 
-              <h4>Timeline</h4>
+              <h4>{t('cs.timeline')}</h4>
               <Inflows w={w} now={model.now} />
 
-              <h4>Linked drainers</h4>
+              <h4>{t('ws.linkedH')}</h4>
               {w.drainers.length ? (
                 <div className="rank-wrap">
                   <table className="ledger wl-drainers">
-                    <thead><tr><th>Drainer</th><th>Role</th><th className="r">Sent here</th><th className="r">First, last</th></tr></thead>
+                    <thead><tr><th>{t('ws.thDrainer')}</th><th>{t('ws.thRole')}</th><th className="r">{t('ws.thSent')}</th><th className="r">{t('ws.thFirstLast')}</th></tr></thead>
                     <tbody>{w.drainers.map(d => {
-                      const t = d.c?.tier || d.tier
+                      const tier = d.c?.tier || d.tier
                       return (
-                        <tr key={d.drainer} className={d.c ? 'row' : ''} style={{ '--tc': tv(t) } as React.CSSProperties} onClick={() => d.c && onOpen(d.c)} tabIndex={d.c ? 0 : undefined} onKeyDown={e => { if (e.key === 'Enter' && d.c) onOpen(d.c) }}>
-                          <td>{t ? <span className="tg">{t}</span> : null} <Addr value={d.drainer} chain={chain} link /><span className="sub ev">{ev(d.c).slice(0, 2).join(', ')}</span></td>
-                          <td>{d.role ? roleInfo(d.role)[0].toLowerCase() : <span className="muted">recipient</span>}{d.share ? ' ' + Math.round(d.share * 100) + '%' : ''}</td>
-                          <td className="r">{d.usd ? fmtUSD(d.usd) : <span className="muted">$0</span>}<span className="sub">{plural(d.txs, 'drain')}</span></td>
-                          <td className="r small">{d.first ? fmtDay(d.first) : <span className="muted">n/a</span>}{d.last && d.last !== d.first ? <span className="sub">{fmtDay(d.last)}</span> : null}</td>
+                        <tr key={d.drainer} className={d.c ? 'row' : ''} style={{ '--tc': tv(tier) } as React.CSSProperties} onClick={() => d.c && onOpen(d.c)} tabIndex={d.c ? 0 : undefined} onKeyDown={e => { if (e.key === 'Enter' && d.c) onOpen(d.c) }}>
+                          <td>{tier ? <span className="tg">{tier}</span> : null} <Addr value={d.drainer} chain={chain} link /><span className="sub ev">{ev(d.c).slice(0, 2).join(', ')}</span></td>
+                          <td>{d.role ? roleInfo(d.role)[0].toLowerCase() : <span className="muted">{t('ws.recipient')}</span>}{d.share ? ' ' + Math.round(d.share * 100) + '%' : ''}</td>
+                          <td className="r">{d.usd ? fmtUSD(d.usd) : <span className="muted">$0</span>}<span className="sub">{pl('n.drain', d.txs)}</span></td>
+                          <td className="r small">{d.first ? fmtDay(d.first) : <span className="muted">{t('ws.na')}</span>}{d.last && d.last !== d.first ? <span className="sub">{fmtDay(d.last)}</span> : null}</td>
                         </tr>
                       )
                     })}</tbody>
                   </table>
                 </div>
-              ) : <p className="muted">No tracked drainer pays this wallet.</p>}
+              ) : <p className="muted">{t('ws.noDrainers')}</p>}
 
-              <h4>Subjects</h4>
+              <h4>{t('cs.subjects')}</h4>
               <ul className="subjects">
-                <li><span>Wallet</span><FullId value={w.address} chain={chain} /></li>
-                {w.drainers.slice(0, 6).map(d => <li key={d.drainer}><span>Drainer {d.c?.tier || d.tier || ''}</span><FullId value={d.drainer} chain={chain} /></li>)}
-                {deposits.slice(0, 4).map(o => <li key={o.counterparty}><span>{(o.entity || 'Exchange') + ' deposit'}</span><FullId value={o.counterparty} chain={chain} /></li>)}
+                <li><span>{t('cs.Wallet')}</span><FullId value={w.address} chain={chain} /></li>
+                {w.drainers.slice(0, 6).map(d => <li key={d.drainer}><span>{t('ws.drainerSubj', { tier: d.c?.tier || d.tier || '' })}</span><FullId value={d.drainer} chain={chain} /></li>)}
+                {deposits.slice(0, 4).map(o => <li key={o.counterparty}><span>{t('cs.deposit', { entity: o.entity || t('cs.Exchange') })}</span><FullId value={o.counterparty} chain={chain} /></li>)}
               </ul>
             </section>
 
             <section className="page right">
-              <h4 style={{ marginTop: 0 }}>Inflows from drains</h4>
+              <h4 style={{ marginTop: 0 }}>{t('ws.inflowsH')}</h4>
               {w.inflows.length ? (
                 <ol className="exhibits">{w.inflows.map((i, k) => (
                   <li key={i.tx + k}>
-                    <b>{i.usd == null ? 'Unpriced ' + (i.symbol || 'tokens') : fmtUSD(i.usd) + ' ' + (i.symbol || '')}</b>, {fmtStamp(i.ts)}. <Tx chain={chain} tx={i.tx}>Transaction</Tx>
-                    <p>From victim <Addr value={i.victim} chain={chain} link /> through drainer <Addr value={i.drainer} chain={chain} link />{i.amount ? <>, amount {i.amount} {i.symbol || ''}</> : null}.</p>
+                    <b>{i.usd == null ? t('ws.unpricedTokens', { sym: i.symbol || t('ws.tokens') }) : fmtUSD(i.usd) + ' ' + (i.symbol || '')}</b>, {fmtStamp(i.ts)}. <Tx chain={chain} tx={i.tx}>{t('cs.transactionCap')}</Tx>
+                    <p>{tr('ws.fromVictim', { victim: <Addr value={i.victim} chain={chain} link />, drainer: <Addr value={i.drainer} chain={chain} link />, amount: i.amount ? t('ws.amount', { a: i.amount, sym: i.symbol || '' }) : '' })}</p>
                   </li>
                 ))}</ol>
-              ) : <p className="muted">None on record{w.full ? '' : ' in the latest published drains'}.</p>}
-              {w.full && w.nIn > w.inflows.length ? <p className="meta">The latest {w.inflows.length} of {w.nIn} inflows are listed; totals count all of them.</p> : null}
-              {!w.full ? <p className="meta">Inflow history is limited to the latest published drains: this data.json has no wallet aggregate.</p> : null}
+              ) : <p className="muted">{t('ws.noneRecord', { lim: w.full ? '' : t('ws.limPublished') })}</p>}
+              {w.full && w.nIn > w.inflows.length ? <p className="meta">{t('ws.latestOf', { k: w.inflows.length, n: w.nIn })}</p> : null}
+              {!w.full ? <p className="meta">{t('ws.limitedNote')}</p> : null}
 
-              <h4>Outflows we know of</h4>
+              <h4>{t('ws.outH')}</h4>
               {w.outflows.length ? (
                 <ol className="exhibits" style={{ '--start': w.inflows.length } as React.CSSProperties}>{w.outflows.map((o, k) => (
                   <li key={(o.tx || '') + k}>
-                    <b>{o.entity || 'An exchange'}</b> received {o.usd != null ? fmtUSD(o.usd) : 'an unpriced amount' + (o.symbol ? ' of ' + o.symbol : '')}{o.ts ? ', ' + fmtStamp(o.ts) : ''}. <Tx chain={chain} tx={o.tx}>Transaction</Tx>
-                    <p>{kindText(o.kind)}{o.confidence ? ', ' + o.confidence + ' confidence' : ''}; to <Addr value={o.counterparty} chain={chain} link />.</p>
+                    {tr('ws.outRow', { entity: <b>{o.entity || t('cs.anExchange')}</b>, amount: o.usd != null ? fmtUSD(o.usd) : t('cs.unpricedAmount') + (o.symbol ? t('cs.ofSym', { sym: o.symbol }) : ''), when: o.ts ? ', ' + fmtStamp(o.ts) : '' })}<Tx chain={chain} tx={o.tx}>{t('cs.transactionCap')}</Tx>
+                    <p>{tr('ws.outTo', { kind: kindText(o.kind), conf: o.confidence ? t('cs.confidence', { c: trConfidence(o.confidence) }) : '', addr: <Addr value={o.counterparty} chain={chain} link /> })}</p>
                   </li>
                 ))}</ol>
-              ) : <p className="muted">No outflow to an exchange seen yet. Other outgoing transfers are not followed.</p>}
+              ) : <p className="muted">{t('ws.noOut')}</p>}
 
-              <h4>Where the money went next</h4>
+              <h4>{t('ws.nextH')}</h4>
               {w.outflows.length ? (
-                <ul className="links">{[...new Map(w.outflows.map(o => [o.entity || 'Unnamed exchange', o])).keys()].map(e => {
-                  const os = w.outflows.filter(o => (o.entity || 'Unnamed exchange') === e)
-                  return <li key={e}><b>{e}</b><span className="muted small">{plural(os.length, 'transfer')}, {fmtUSD(os.reduce((s, o) => s + (o.usd || 0), 0))}</span></li>
+                <ul className="links">{[...new Map(w.outflows.map(o => [o.entity || t('ws.unnamedExchange'), o])).keys()].map(e => {
+                  const os = w.outflows.filter(o => (o.entity || t('ws.unnamedExchange')) === e)
+                  return <li key={e}><b>{e}</b><span className="muted small">{pl('n.transfer', os.length)}, {fmtUSD(os.reduce((s, o) => s + (o.usd || 0), 0))}</span></li>
                 })}</ul>
-              ) : <p className="muted">Not traced beyond this wallet.</p>}
+              ) : <p className="muted">{t('ws.notTraced')}</p>}
 
               <div className="spread-tools">
-                <button className="btn" onClick={() => window.print()}>Print this file</button>
-                <button className="btn" onClick={copyLink}>{copied ? 'Link copied' : 'Copy link to this file'}</button>
+                <button className="btn" onClick={() => window.print()}>{t('cs.print')}</button>
+                <button className="btn" onClick={copyLink}>{copied ? t('cs.linkCopied') : t('cs.copyLink')}</button>
               </div>
             </section>
           </DialogPrimitive.Content>

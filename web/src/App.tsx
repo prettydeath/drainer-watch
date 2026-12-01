@@ -8,7 +8,9 @@ import { Flow } from '@/components/Flow'
 import { Poisoning } from '@/components/Poisoning'
 import { ThemeToggle, tv, useTheme } from '@/components/shared'
 import { WalletNav } from '@/components/nav'
-import { ago, fmtInt, fmtStamp, fmtUSD, plural } from '@/lib/format'
+import { ago, fmtInt, fmtStamp, fmtUSD, pl } from '@/lib/format'
+import { I18nProvider, LangToggle, tr, useLang } from '@/i18n/react'
+import { t } from '@/i18n/core'
 import { buildModel, type Case, type Model } from '@/lib/model'
 import { parseRoute, type Tab } from '@/lib/analytics'
 import type { DataJson } from '@/lib/types'
@@ -20,13 +22,20 @@ const DrainerDomains = lazy(() => import('@/components/Domains').then(m => ({ de
 const CaseSpread = lazy(() => import('@/components/CaseSpread'))
 const WalletSpread = lazy(() => import('@/components/WalletSpread'))
 
-type Load = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ready'; model: Model }
+type Load = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ready'; data: DataJson }
 
-const TAB_NAME: Record<Tab, string> = { overview: 'Overview', analytics: 'Analytics', domains: 'Domains' }
 const parseHash = () => parseRoute(location.hash).caseRef
 
 export default function App({ data }: { data?: DataJson }) {
-  const [load, setLoad] = useState<Load>(() => (data ? { state: 'ready', model: buildModel(data) } : { state: 'loading' }))
+  return <I18nProvider><Shell data={data} /></I18nProvider>
+}
+
+function Shell({ data }: { data?: DataJson }) {
+  const { lang } = useLang()
+  // the raw data is fetched once; the model (titles, family names, search roles) is rebuilt in the current language
+  const [load, setLoad] = useState<Load>(() => (data ? { state: 'ready', data } : { state: 'loading' }))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const model = useMemo(() => (load.state === 'ready' ? buildModel(load.data) : null), [load, lang])
   useEffect(() => {
     if (data) return
     let off = false
@@ -35,20 +44,20 @@ export default function App({ data }: { data?: DataJson }) {
         if (!r.ok) throw new Error('HTTP ' + r.status)
         return r.json() as Promise<DataJson>
       })
-      .then(d => { if (!off) setLoad({ state: 'ready', model: buildModel(d) }) })
+      .then(d => { if (!off) setLoad({ state: 'ready', data: d }) })
       .catch(e => { if (!off) setLoad({ state: 'error', error: String(e && e.message ? e.message : e) }) })
     return () => { off = true }
   }, [data])
   const [theme, toggle] = useTheme()
   return (
     <TooltipProvider delayDuration={150}>
-      {load.state === 'ready' ? (
-        <Desk model={load.model} theme={theme} toggle={toggle} />
+      {model ? (
+        <Desk model={model} theme={theme} toggle={toggle} />
       ) : (
         <div className="desk">
-          <header className="mast"><div><p className="brand">Drainer Watch</p><h1>{load.state === 'loading' ? 'Opening the case files…' : 'The case files could not be loaded.'}</h1></div>
-            <div className="tools"><ThemeToggle theme={theme} onToggle={toggle} /></div></header>
-          {load.state === 'error' ? <p className="sect muted">data.json: {load.error}. The scanner publishes it every few minutes; try again shortly.</p> : null}
+          <header className="mast"><div><p className="brand">Drainer Watch</p><h1>{load.state === 'error' ? t('app.loadError') : t('app.loading')}</h1></div>
+            <div className="tools"><LangToggle /><ThemeToggle theme={theme} onToggle={toggle} /></div></header>
+          {load.state === 'error' ? <p className="sect muted">{t('app.errorNote', { error: load.error })}</p> : null}
         </div>
       )}
     </TooltipProvider>
@@ -56,9 +65,10 @@ export default function App({ data }: { data?: DataJson }) {
 }
 
 function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: () => void }) {
-  const [open, setOpen] = useState<Case | null>(null)
+  const [open0, setOpen] = useState<Case | null>(null)
+  const open = open0 ? model.byKey.get(open0.key) || open0 : null      // the model is rebuilt when the language changes
   const [wallet, setWallet] = useState<{ chain: string; address: string } | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ address: string; chain: string } | null>(null)
   const [query, setQuery] = useState('')
   const [withSuspects, setWithSuspects] = useState(false)
   const [tab, setTab] = useState<Tab>(() => parseRoute(location.hash).tab || 'overview')
@@ -76,7 +86,7 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
       model.cases.find(x => x.chain === h.chain && x.address.toLowerCase() === h.address.toLowerCase())
     if (c) { setOpen(c); setNotice(null) } else {
       setOpen(null)
-      setNotice(`${h.address} on ${h.chain} has no case file in the current data. Searching every address for it instead.`)
+      setNotice({ address: h.address, chain: h.chain })
       setQuery(h.address)
       setTab('overview')
       requestAnimationFrame(() => document.getElementById('files')?.scrollIntoView())
@@ -114,7 +124,7 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
     window.scrollTo(0, 0)
   }, [])
 
-  const t = model.data.totals
+  const tt = model.data.totals
   const h = model.headline
   const flowCases = useMemo(() => model.cases.filter(c => withSuspects || c.tier !== 'T3'), [model, withSuspects])
   const flowTotal = flowCases.reduce((s, c) => s + c.usd, 0)
@@ -129,60 +139,60 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
         <div>
           <p className="brand">
             <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1.5" y="3" width="15" height="12.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M1.5 6.5h15M5 3V1.5h5V3" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
-            <span>Drainer Watch, case files as of {fmtStamp(model.data.generated_at)}{stale ? <span className="stale"> ({ago(model.data.generated_at)}; the scanner may be behind)</span> : null}</span>
+            <span>{t('app.brand', { stamp: fmtStamp(model.data.generated_at) })}{stale ? <span className="stale">{t('app.stale', { ago: ago(model.data.generated_at) })}</span> : null}</span>
           </p>
           {h.drainers ? (
-            <h1><span className="n">{fmtUSD(h.usd)}</span> was taken from {fmtInt(h.victims)} wallets by {plural(h.drainers, 'confirmed or likely drainer', 'confirmed or likely drainers')}; {h.surfaced ? <><span className="n">{fmtUSD(h.surfaced)}</span> of it reached exchanges.</> : 'none of it has been seen reaching an exchange yet.'}</h1>
+            <h1>{tr('head.taken', { count: h.victims, usd: <span className="n">{fmtUSD(h.usd)}</span>, victims: fmtInt(h.victims), drainers: pl('head.drainers', h.drainers) })}{h.surfaced ? tr('head.surfaced', { surfaced: <span className="n">{fmtUSD(h.surfaced)}</span> }) : t('head.noneSurfaced')}</h1>
           ) : (
-            <h1>No confirmed or likely drainer on record yet; {plural(h.suspects, 'suspicious address', 'suspicious addresses')} {h.suspects === 1 ? 'is' : 'are'} being watched.</h1>
+            <h1>{t('head.none', { n: h.suspects })}</h1>
           )}
-          <p className="kicker">Last 24 hours: {fmtUSD(t.usd_24h)} from {plural(t.victims_24h, 'wallet')} in {plural(t.drains_24h, 'drain')}; 7 days: {fmtUSD(t.usd_7d)}. Totals count confirmed and likely drainers only{t.drains_24h_all ? `; ${fmtInt(t.drains_24h_all)} drains by every tracked subject in 24 hours` : ''}.</p>
+          <p className="kicker">{t('head.kicker', { usd24: fmtUSD(tt.usd_24h), wallets: pl('n.wallet', tt.victims_24h), nw: tt.victims_24h, drains: pl('n.drain', tt.drains_24h), nd: tt.drains_24h, usd7: fmtUSD(tt.usd_7d), all: tt.drains_24h_all ? t('head.kickerAll', { n: tt.drains_24h_all }) : '' })}</p>
         </div>
-        <div className="tools"><button className="btn hide-sm" onClick={() => window.print()}>Print</button><ThemeToggle theme={theme} onToggle={toggle} /></div>
-        <nav className="tabs" role="tablist" aria-label="Views">
-          {(['overview', 'analytics', 'domains'] as Tab[]).map(t => (
-            <a key={t} id={'tab-' + t} href={'#' + t} role="tab" aria-selected={tab === t} aria-controls={'panel-' + t} className="tabl" onClick={pickTab(t)}>{TAB_NAME[t]}</a>
+        <div className="tools"><button className="btn hide-sm" onClick={() => window.print()}>{t('app.print')}</button><LangToggle /><ThemeToggle theme={theme} onToggle={toggle} /></div>
+        <nav className="tabs" role="tablist" aria-label={t('app.views')}>
+          {(['overview', 'analytics', 'domains'] as Tab[]).map(x => (
+            <a key={x} id={'tab-' + x} href={'#' + x} role="tab" aria-selected={tab === x} aria-controls={'panel-' + x} className="tabl" onClick={pickTab(x)}>{t(('tab.' + x) as 'tab.overview')}</a>
           ))}
         </nav>
       </header>
       <Coverage model={model} />
-      {notice ? <p className="notice" role="status">{notice} <button className="linkbtn" onClick={() => setNotice(null)}>Dismiss</button></p> : null}
+      {notice ? <p className="notice" role="status">{t('app.notFound', notice)} <button className="linkbtn" onClick={() => setNotice(null)}>{t('app.dismiss')}</button></p> : null}
       {tab === 'analytics' ? (
         <main id="panel-analytics" role="tabpanel" aria-labelledby="tab-analytics">
-          <Boundary what="analytics"><Suspense fallback={<p className="sect muted">Loading the analytics…</p>}><Analytics model={model} onOpen={openCase} /></Suspense></Boundary>
+          <Boundary what={t('bnd.analytics')}><Suspense fallback={<p className="sect muted">{t('load.analytics')}</p>}><Analytics model={model} onOpen={openCase} /></Suspense></Boundary>
         </main>
       ) : tab === 'domains' ? (
         <main id="panel-domains" role="tabpanel" aria-labelledby="tab-domains">
-          <Boundary what="domains"><Suspense fallback={<p className="sect muted">Loading the domains…</p>}><DrainerDomains model={model} onOpen={openCase} initialQuery={domQuery} /></Suspense></Boundary>
+          <Boundary what={t('bnd.domains')}><Suspense fallback={<p className="sect muted">{t('load.domains')}</p>}><DrainerDomains model={model} onOpen={openCase} initialQuery={domQuery} /></Suspense></Boundary>
         </main>
       ) : (
       <main id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
-      <nav className="toc" aria-label="Sections"><a href="#flow">Where the money went</a><a href="#kits">Kits</a><a href="#files">Case files</a><a href="#drains">Drains and exchanges</a><a href="#method">Method</a></nav>
+      <nav className="toc" aria-label={t('toc.label')}><a href="#flow">{t('toc.flow')}</a><a href="#kits">{t('toc.kits')}</a><a href="#files">{t('toc.files')}</a><a href="#drains">{t('toc.drains')}</a><a href="#method">{t('toc.method')}</a></nav>
 
       <section className="sect" id="flow">
-        <div className="sect-h"><h2>Where the money went</h2><p>From the victim's wallet, through the drainer and its payout wallets, to the exchange where it surfaced. Width is value in USD.</p></div>
+        <div className="sect-h"><h2>{t('flow.h')}</h2><p>{t('flow.p')}</p></div>
         <div className="card flowcard">
           <div className="flow-head">
-            <p className="swipe">Swipe sideways to follow the money to the exchanges.</p>
-            <label className="toggle"><input type="checkbox" checked={withSuspects} onChange={e => setWithSuspects(e.target.checked)} /> Include suspicious</label>
+            <p className="swipe">{t('flow.swipe')}</p>
+            <label className="toggle"><input type="checkbox" checked={withSuspects} onChange={e => setWithSuspects(e.target.checked)} /> {t('flow.withSuspects')}</label>
           </div>
-          {flowTotal > 0 ? <Boundary what="money flow"><Flow cases={flowCases} onOpen={openCase} /></Boundary> : (
-            <p className="empty">{withSuspects ? 'No priced drain is attributed to any tracked subject yet.' : 'No priced drain by a confirmed or likely drainer yet.'}{!withSuspects && model.cases.some(c => c.tier === 'T3' && c.usd > 0) ? <> <button className="linkbtn" onClick={() => setWithSuspects(true)}>Show the flow of suspicious addresses</button>.</> : null}</p>
+          {flowTotal > 0 ? <Boundary what={t('bnd.flow')}><Flow cases={flowCases} onOpen={openCase} /></Boundary> : (
+            <p className="empty">{withSuspects ? t('flow.emptyAll') : t('flow.emptyStrong')}{!withSuspects && model.cases.some(c => c.tier === 'T3' && c.usd > 0) ? <> <button className="linkbtn" onClick={() => setWithSuspects(true)}>{t('flow.showSuspects')}</button>.</> : null}</p>
           )}
           <div className="note-row">
-            <span>Select a drainer to open its file. Amounts into exchanges are capped at what each wallet received from drains; where no share was observed, value is split by payout transactions.</span>
-            <span className="legend">{TIER_ORDER.map(x => <span key={x}><i style={{ background: tv(x) }} />{TIER_NAME[x].toLowerCase()}</span>)}<span><i style={{ background: 'var(--flow)' }} />after the drainer</span></span>
+            <span>{t('flow.note')}</span>
+            <span className="legend">{TIER_ORDER.map(x => <span key={x}><i style={{ background: tv(x) }} />{TIER_NAME[x].toLowerCase()}</span>)}<span><i style={{ background: 'var(--flow)' }} />{t('flow.after')}</span></span>
           </div>
         </div>
       </section>
 
       <section className="sect" id="kits">
-        <div className="sect-h"><h2>Kits behind the drains</h2><p>{model.fams.length ? <>{plural(namedFams, 'known kit family', 'known kit families')}{model.fams.some(f => !f.key) ? ' and one unattributed group' : ''}; {activeFams} active in the last 7 days.</> : 'No drainer is tracked yet.'}</p></div>
-        {model.fams.length ? <Boundary what="kit radar"><Suspense fallback={<p className="muted">Loading the kit radar…</p>}><Kits model={model} onOpen={openCase} /></Suspense></Boundary> : null}
+        <div className="sect-h"><h2>{t('kits.h')}</h2><p>{model.fams.length ? t('kits.p', { fams: pl('n.knownFamily', namedFams), unattr: model.fams.some(f => !f.key) ? t('kits.unattr') : '', active: activeFams }) : t('kits.none')}</p></div>
+        {model.fams.length ? <Boundary what={t('bnd.kits')}><Suspense fallback={<p className="muted">{t('load.kits')}</p>}><Kits model={model} onOpen={openCase} /></Suspense></Boundary> : null}
       </section>
 
       <section className="sect" id="files">
-        <div className="sect-h"><h2>Case files</h2><p>{plural(model.cases.length, 'open file')}: {t.tiers.T1 ?? 0} confirmed, {t.tiers.T2 ?? 0} likely and {t.tiers.T3 ?? 0} suspicious{model.cases.length < (t.tiers.T1 + t.tiers.T2 + t.tiers.T3) ? ` (the newest ${model.cases.length} are published)` : ''}.</p></div>
+        <div className="sect-h"><h2>{t('files.h')}</h2><p>{t('files.p', { files: pl('n.openFile', model.cases.length), t1: tt.tiers.T1 ?? 0, t2: tt.tiers.T2 ?? 0, t3: tt.tiers.T3 ?? 0, pub: model.cases.length < (tt.tiers.T1 + tt.tiers.T2 + tt.tiers.T3) ? t('files.pub', { n: model.cases.length }) : '' })}</p></div>
         <CaseFiles model={model} onOpen={openCase} query={query} setQuery={setQuery} />
       </section>
 
@@ -191,30 +201,30 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
       <section className="sect" id="drains">
         <div className="two">
           <div>
-            <div className="sect-h"><h2>Latest drains</h2><p>By tracked drainers, newest first.</p></div>
+            <div className="sect-h"><h2>{t('drains.h')}</h2><p>{t('drains.p')}</p></div>
             <DrainLedger model={model} onOpen={openCase} />
           </div>
           <div>
-            <div className="sect-h"><h2>Where it surfaced</h2><p>Exchanges and their probable deposit addresses.</p></div>
+            <div className="sect-h"><h2>{t('surf.h')}</h2><p>{t('surf.p')}</p></div>
             <Exposure model={model} />
           </div>
         </div>
       </section>
 
       <section className="sect" id="method">
-        <div className="sect-h"><h2>Method and limitations</h2><p>How sure we are, and what we cannot see.</p></div>
+        <div className="sect-h"><h2>{t('method.h')}</h2><p>{t('method.p')}</p></div>
         <div className="notes">
           <div className="card ruled margin">{TIER_ORDER.map(x => <p key={x} className="tierline" style={{ '--tc': tv(x), marginBottom: 6 } as React.CSSProperties}><i /><span><b>{TIER_NAME[x]}.</b> {TIERS[x]?.[1]}</span></p>)}</div>
           <div className="card ruled margin"><ul>
-            <li>We read blocks on Ethereum, BNB Chain and Base over public RPC, and TRON from TronGrid.</li>
-            <li>Families come from code fingerprints; payout roles are inferred from share size.</li>
-            <li>A deposit address is probable when funds were swept on to the exchange hot wallet.</li>
-            <li>Unpriced tokens count as zero in every total.</li>
+            <li>{t('method.1')}</li>
+            <li>{t('method.2')}</li>
+            <li>{t('method.3')}</li>
+            <li>{t('method.4')}</li>
           </ul></div>
           <div className="card ruled margin"><ul>
-            <li>We cannot see off-chain phishing pages or who runs them.</li>
-            <li>A creation transaction we cannot see is shown as not visible, never guessed.</li>
-            <li>When a scan falls behind it jumps to the head; skipped blocks are listed below as not scanned.</li>
+            <li>{t('method.5')}</li>
+            <li>{t('method.6')}</li>
+            <li>{t('method.7')}</li>
           </ul></div>
         </div>
         <CoverageNotes model={model} />
@@ -222,10 +232,10 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
       </main>
       )}
       <footer className="foot">
-        Drainer Watch is an automated, public monitor. Every claim links to its transaction; a tier is an assessment, not a verdict. Data: <a href="data.json">data.json</a>. Source and method: <a href="https://github.com/prettydeath/drainer-watch">github.com/prettydeath/drainer-watch</a>.
+        {tr('foot.text', { data: <a href="data.json">data.json</a>, src: <a href="https://github.com/prettydeath/drainer-watch">github.com/prettydeath/drainer-watch</a> })}
       </footer>
-      {wallet ? <Boundary key={'w' + wallet.chain + wallet.address} what="wallet file"><Suspense fallback={null}><WalletSpread chain={wallet.chain} address={wallet.address} model={model} onClose={close} onOpen={openCase} /></Suspense></Boundary> : null}
-      {open ? <Boundary key={open.key} what="case file"><Suspense fallback={null}><CaseSpread c={open} model={model} onClose={close} onOpen={openCase} /></Suspense></Boundary> : null}
+      {wallet ? <Boundary key={'w' + wallet.chain + wallet.address} what={t('bnd.wallet')}><Suspense fallback={null}><WalletSpread chain={wallet.chain} address={wallet.address} model={model} onClose={close} onOpen={openCase} /></Suspense></Boundary> : null}
+      {open ? <Boundary key={open.key} what={t('bnd.case')}><Suspense fallback={null}><CaseSpread c={open} model={model} onClose={close} onOpen={openCase} /></Suspense></Boundary> : null}
     </div>
     </WalletNav.Provider>
   )
