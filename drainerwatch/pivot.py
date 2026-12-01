@@ -627,7 +627,8 @@ def indicators(conn, member=None, names=None):
         qs = ",".join("?" * len(part))
         uuids.update(r[0] for r in conn.execute(f"SELECT uuid FROM scan_resources WHERE hash IN ({qs})", part))
         for r in conn.execute(f"SELECT hash,host,pages,first_seen,last_seen FROM kit_hosts WHERE hash IN ({qs})", part):
-            kh.setdefault(r["hash"], []).append(dict(r))
+            if not is_infra(r["host"]):         # rows stored before a host joined the infra list stay out of the output
+                kh.setdefault(r["hash"], []).append(dict(r))
     host_doms = {}
     for r in conn.execute("SELECT uuid,domain,host FROM scan_hosts"):
         if r[0] in uuids:

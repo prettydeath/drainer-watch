@@ -134,7 +134,13 @@ PIVOT_CDN_HOSTS = (                # library / CDN / analytics / wallet-SDK host
     "walletconnect.org", "reown.com", "web3modal.org", "web3modal.com", "coinbase.com", "metamask.io", "infura.io",
     "alchemy.com", "sentry.io", "sentry-cdn.com", "hotjar.com", "segment.com", "segment.io", "intercomcdn.com",
     "mixpanel.com", "facebook.net", "yandex.ru", "tawk.to", "jivosite.com", "hcaptcha.com", "recaptcha.net",
-    "urlscan.io", "web.archive.org")
+    "urlscan.io", "web.archive.org",
+    # public RPC / chain-data providers and well-known services a page calls: never the operator's backend
+    "publicnode.com", "drpc.org", "meowrpc.com", "base.org", "ankr.com", "llamarpc.com", "blastapi.io", "quiknode.pro",
+    "alchemyapi.io", "1rpc.io", "tenderly.co", "cloudflare-eth.com", "binance.org", "bnbchain.org", "trongrid.io",
+    "tronscan.org", "etherscan.io", "basescan.org", "bscscan.com", "coingecko.com", "coinmarketcap.com", "bitrefill.com",
+    "moralis.io", "covalenthq.com", "1inch.io", "0x.org", "uniswap.org", "lifi.org", "li.fi", "socket.tech",
+    "solana.com", "helius-rpc.com", "mainnet-beta.solana.com", "rpc.ankr.com", "mempool.space", "blockstream.info")
 # other intel sources (intel_*.py), each optional (skipped without its key), each its own pass with a small time box and its own
 # cadence (most runs do nothing for them). Their domains are listing sources like the feeds (bits below are in FEED_BITS) but
 # additive: a source never delists anything; the first read of a source is its baseline (first_seen NULL).

@@ -533,3 +533,7 @@ html[lang="uk"] .member .t { font-size: 12px; }
 /* cluster labels are long: wrap inside the cell, never widen the table */
 .dom-clbtn { display: inline-block; max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
 .dom-campaign { display: block; overflow-wrap: anywhere; font-size: 12.5px; }
+
+/* Domains table: page titles, campaign and pivot lines wrap inside the domain cell (td is nowrap by default) */
+#domains .ledger.rank td.who { white-space: normal; max-width: 34ch; }
+#domains .ledger.rank td.who .addr { white-space: normal; flex-wrap: wrap; overflow-wrap: anywhere; }
