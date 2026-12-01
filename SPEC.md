@@ -51,6 +51,23 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
   its own host and never logged, util.redact also hides the values of these env variables). Their domains are listing sources
   (bits 8 otx, 16 threatfox, 32 chainabuse; part of FEED_BITS = "listed by someone else") but additive: they never delist;
   the first complete read of a source is its baseline (first_seen NULL).
+  - PhishDestroy (intel_phishdestroy.py, keyless https://api.destroy.tools, `phishdestroy` bit 256 in INTEL_SOURCES; text feed
+    `phishdestroy_crypto` bit 512 in DOMAIN_FEEDS; found-by-us bits `pd_similar` 1024, `registrant` 2048; PD_TIME_BOX 40 s, list 6 h):
+    full read GET /v1/feed/primary.csv (domain, listed_since; listed within PD_FRESH_SEC 14 d -> first_seen, older -> baseline), then
+    GET /v1/feed/primary/delta?since=<cursor in meta intel:phishdestroy:cursor> (`until` / `next_since`, pages saved one by one, 410 ->
+    full read); `removed` clears only the bit (listed recomputed, row kept); raw GitHub list.txt is the fallback; a list losing more
+    than half of our phishdestroy domains is ignored. GET /v1/campaign?brand=<brand_watch brand> daily -> bit 256 + brand_hosts
+    decision `listed` via `phishdestroy`. /v1/intel (24 h cache, PD_INTEL_PER_RUN 10, our finds only) -> pd_intel; /v1/check/bulk (daily,
+    our finds not in its primary list) -> pd_check; both shown in data.json `also` as {src "phishdestroy", n 1, pd {brand, kit, drainer,
+    scam, vt, vt_vendors, gsb, created, status, listed_in, severity, since}} (no empty fields). /v1/similar per research / kit /
+    brand-pivot seed (7 d, PD_SIMILAR_PER_RUN 4): favicon or kit matches we do not have -> `pd_similar` + domain_pivots via
+    pd_similar (value = matched_by, seed); IP-only matches evidence only (pd_similar_seeds).
+  - Registrant groups (intel_registrant.py, daily, REGISTRANT_TIME_BOX 20 s, ETag): DestroyScammers data/data.json -> registrant_domains
+    (grp = first 16 hex of sha256(salt + lower-case e-mail), size, domain); only `email` and `domains` are read, nothing else is kept
+    and no group id, e-mail or personal field is published. Seeds: PIVOT / RESEARCH bit or a domain_links row. A group of 2..50
+    domains with a seed gives its other domains the `registrant` bit when they are in a list (FEED_MASK) or resolve now (DoH,
+    registrant_pending, 20 per run, 3 tries); evidence row domain_pivots via `registrant`, value = group size. sources_status
+    carries `phishdestroy` and `registrant`.
   - AlienVault OTX (`OTX_API_KEY`, header `X-OTX-API-KEY`, otx.alienvault.com/api/v1, intel_otx.py, pass at most every 30 min,
     OTX_TIME_BOX 20 s): curated pulse 6b0ddd395020f744ca731710 (PhishDestroy live 30 days, 6 pages of 2000, every 6 h) only marks
     domains we already have (smoke 2026-12-01: 8146 domains, 966 already in ScamSniffer / MetaMask, the rest mostly general phishing),
@@ -281,11 +298,17 @@ approvals(chain,owner,spender,token,tx,block,ts)  -- rolling 7 d, pruned
 tokens(chain,address,symbol,decimals) · codes(chain,address,code_hash,size,skeleton,selectors JSON)
 tron_contracts(address,is_contract,size,kit,puller,origin,name,selectors,checked_at,abi JSON) · tron_fund(funder,recipient,amount,tx,ts,block)
 seeds(address,chain NULL,label,source,added) · meta(k,v)
-domains(domain PK,sources bitmask 1=scamsniffer 2=metamask 4=urlscan_pivot,first_seen NULL|epoch,last_seen,listed 0/1) WITHOUT ROWID
+domains(domain PK,sources bitmask 1=scamsniffer 2=metamask 4=urlscan_pivot (+8/16/32 intel, 64 otx_pdns, 128 research),first_seen NULL|epoch,last_seen,listed 0/1) WITHOUT ROWID
   -- never deleted: a domain that leaves a feed keeps its row (listed=0) and all child rows. Bit 4 (kit pivot) is not a feed: the feed
   -- diff never sets or clears it, and a row with it stays listed
   -- first_seen NULL = already listed when that feed was first read (baseline); a real first_seen = first time the domain
   -- appeared in a later diff of any feed (never "registered at"); last_seen = last change (new, re-listed, delisted)
+research_domains(domain PK,campaign,role,confidence) · research_ips(ip PK,campaign,role) · research_pids(id PK,campaign)
+  -- research.py: seed list drainerwatch/data/research_iocs.json (domains, kit backend hosts, WalletConnect projectIds, backend IPs; no
+  -- personal data), re-read when its content changes. Bit 128 = found by us, never cleared. Research IPs are OTX passive-DNS seeds.
+brand_evidence(domain,brand,signal favicon|title|name,uuid,scanned_at,title,apex_age,seen_at) · brand_hosts(domain,brand,decision added|listed|evidence|aged,via,seen_at)
+  -- brandwatch.py (data/brand_watch.json, URLSCAN_API_KEY only): urlscan hash:<official favicon> / page.title searches; favicon match,
+  -- or title + host-name match, adds the host as found by us (domain_pivots via brand_favicon | brand_title)
 domain_scans(domain PK,checked_at,tries,uuid NULL,scanned_at,ip,asn,asnname,country,title,url,other_addrs NULL)
   -- latest public urlscan scan; uuid NULL = urlscan had none (looked up twice at most); other_addrs = addresses on the
   -- page that are not ours, NULL when the DOM text was not available. tries=0: scan stored by the kit pivot, only its DOM is read
@@ -397,7 +420,7 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
                "also": [{"src": "otx", "n": 7, "items": [{"id": "pulse id", "name": "…"}]},          // other sources that list it,
                         {"src": "threatfox", "n": 1, "items": [{"id": "ioc id", "name": "malware · tags"}]},   // max 3 items each;
                         {"src": "chainabuse", "n": 2, "addresses": [{"chain": "ETH", "address": "…"}]}]}],   // absent when none
-               // sources may also hold "otx", "threatfox", "chainabuse" (lists) and "otx_pdns" (found by us, like urlscan_pivot);
+               // sources may also hold "otx", "threatfox", "chainabuse" (lists) and "otx_pdns", "pd_similar", "registrant" (found by us, like urlscan_pivot), "phishdestroy", "phishdestroy_crypto" (lists);
                // linked[].src = "chainabuse" when the link comes from a report
                // order: pivot-only domains first (up to MAX_DISCOVERED_PUBLISHED 150, newest first), then feed domains newest first,
                // MAX_DOMAINS_PUBLISHED 300 rows in all
@@ -419,7 +442,7 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
                     "project_ids": [{"id": "32 hex", "first_seen": "…Z", "last_seen": "…Z", "domains": 0, "listed": 0, "discovered": 0,
                                      "alive": 0, "sources": ["url|dom|kit_js"], "cluster": "… or null"}],   // all, max 200
                     "sources_status": {"otx": {"status": "ok|partial|failed|no key|never", "at": "last good read …Z or empty",
-                                               "checked": "…Z", "domains": 0}, "threatfox": {…}, "chainabuse": {…}},
+                                               "checked": "…Z", "domains": 0}, "threatfox": {…}, "chainabuse": {…}, "phishdestroy": {…}, "registrant": {…}},
                     "ioc_files": {"csv": "kit-iocs.csv", "json": "kit-iocs.json", "generated_at": "…Z",
                                   "counts": {"sha256": 0, "walletconnect_project_id": 0, "kit_host": 0}},   // absent when there is no IOC
                     "top_asn": [{"asn": "AS13335", "asname": "…", "cc": "US", "n": 0}],     // top 8 by distinct 7-day domains, shared hosts excluded

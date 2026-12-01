@@ -186,10 +186,11 @@ def test_no_iocs_no_files(tmp_path):
 
 def test_index_has_kit_prefixes_and_project_ids_at_the_end(monkeypatch, tmp_path):
     conn = run_full(monkeypatch)
-    assert domains.INDEX_COLUMNS[:3] == ("domain", "first_seen", "sources") and domains.INDEX_COLUMNS[-2:] == ("kits", "pids")
+    assert domains.INDEX_COLUMNS[:3] == ("domain", "first_seen", "sources") and domains.INDEX_COLUMNS[-3:] == ("kits", "pids", "cluster_name")
     domains.write_index(conn, tmp_path, NOW)
     lines = {ln.split("\t")[0]: ln.split("\t") for ln in (tmp_path / "domains-index.txt").read_text().splitlines()}
     assert all(len(v) == len(domains.INDEX_COLUMNS) for v in lines.values())
-    assert lines["fresh-one.example"][-2:] == [KIT[:12], ""]
-    assert lines["seed-kit.example"][-2:] == [KIT[:12], ",".join(sorted([PID, PID2]))]
-    assert lines["listed-b.example"][-1] == ""
+    assert lines["fresh-one.example"][-3:-1] == [KIT[:12], ""]
+    assert lines["seed-kit.example"][-3:-1] == [KIT[:12], ",".join(sorted([PID, PID2]))]
+    assert lines["listed-b.example"][-2] == "" and lines["listed-b.example"][-1].endswith("_" + KIT[:10])
+    assert lines["fresh-one.example"][-1] == lines["seed-kit.example"][-1] and lines["fresh-one.example"][-1].endswith("_" + KIT[:10])

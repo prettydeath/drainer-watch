@@ -59,6 +59,12 @@ def fast(monkeypatch):
     monkeypatch.setattr(domains, "_sleep", lambda s: None)
 
 
+@pytest.fixture(autouse=True)
+def two_feeds(monkeypatch):
+    """These tests are about the two JSON feeds; the PhishDestroy text feed has its own tests (test_phishdestroy.py)."""
+    monkeypatch.delitem(domains.DOMAIN_FEEDS, "phishdestroy_crypto")
+
+
 def net(monkeypatch, routes):
     n = Net(routes)
     monkeypatch.setattr(requests, "get", n)
@@ -309,8 +315,8 @@ def test_run_never_raises(monkeypatch):
 # ---------- render ----------
 DOMAIN_KEYS = {"domain", "sources", "first_seen", "urlscan", "linked", "dns", "shared_host", "shared_platform", "archive", "alive", "pivot",
                "cluster", "project_ids"}
-SRC0 = {k: dict(status="never", at="", checked="", domains=0) for k in ("otx", "threatfox", "chainabuse")}
-EXTRA0 = dict(alive=0, discovered=0, archive_blocked=0, clusters=[], kit_files=[], project_ids=[], sources_status=SRC0)
+SRC0 = {k: dict(status="never", at="", checked="", domains=0) for k in ("otx", "threatfox", "chainabuse", "phishdestroy", "registrant")}
+EXTRA0 = dict(alive=0, discovered=0, archive_blocked=0, clusters=[], kit_files=[], project_ids=[], campaigns={}, brand_watch={}, sources_status=SRC0)
 
 
 def test_empty_payload_shape():

@@ -204,10 +204,12 @@ export interface DomainDns { status: 'ok' | 'nxdomain' | 'noanswer' | 'error'; r
 /** `blocked`: the site refused archive.org (cloaking); tried once more after a day */
 export interface DomainArchive { status: 'archived' | 'exists' | 'pending' | 'error' | 'blocked'; snapshot_ts: string; snapshot_url: string | null }
 /** how we reached a domain: the same kit file (sha256, shortened) or WalletConnect projectId as a seed domain */
-export interface DomainPivot { via: 'kit_hash' | 'project_id' | 'otx_pdns'; value_short: string; seed_domain: string | null }
+export interface DomainPivot { via: 'kit_hash' | 'project_id' | 'otx_pdns' | 'brand_favicon' | 'brand_title' | 'pd_similar' | 'registrant'; value_short: string; seed_domain: string | null }
+/** readable cluster name / label (`<Theme>_<hash10>`) in both languages (backend clnames.py); absent in older data.json */
+export interface ClusterName { en: string; uk: string }
 /** domains joined by a shared kit file or projectId (backend pivot.py) */
 export interface DomainCluster {
-  id: string; domains: number; listed: number; discovered: number; hashes: number; project_ids: string[]; sample: string[]; last_seen: string
+  id: string; name?: ClusterName; label?: ClusterName; domains: number; listed: number; discovered: number; hashes: number; project_ids: string[]; sample: string[]; last_seen: string
 }
 export interface DomainRow {
   domain: string; sources: string[]; first_seen: string; urlscan: DomainScan | null; linked: DomainLink[]
@@ -220,15 +222,26 @@ export interface DomainRow {
   /** set when the kit pivot reached this domain (source `urlscan_pivot` alone = found by us, in no blocklist) */
   pivot?: DomainPivot | null
   cluster?: string | null
+  cluster_label?: ClusterName
+  /** our research campaign / watched brand of this domain: slug + label in both languages (absent when none) */
+  campaign?: string
+  campaign_label?: ClusterName
   project_ids?: string[]
   /** full sha256 of up to 3 qualified kit files this domain served (absent when none / in older data.json) */
   kit_hashes?: string[]
   /** other intel sources that list it (absent when none) */
   also?: AlsoEntry[]
 }
+/** PhishDestroy facts of a domain found by us (/v1/intel + /v1/check): all optional */
+export interface PdFacts {
+  brand?: string; kit?: string; drainer?: string; scam?: string; vt?: number; vt_vendors?: number; gsb?: boolean; created?: string; status?: string
+  listed_in?: string; severity?: string; since?: string
+}
 /** otx: pulses (n = pulse count); threatfox: IOCs (name = malware · tags); chainabuse: reports + reported addresses (max 3) */
 export interface AlsoEntry {
-  src: 'otx' | 'threatfox' | 'chainabuse' | string; n: number
+  src: 'otx' | 'threatfox' | 'chainabuse' | 'phishdestroy' | string; n: number
+  /** phishdestroy: its record of one of our finds (brand, kit, VirusTotal count, registration date, its list verdict); no empty fields */
+  pd?: PdFacts
   items?: { id: string; name: string }[]
   addresses?: { chain: string; address: string }[]
 }
@@ -243,14 +256,14 @@ export interface KitFile {
   first_seen: string; last_seen: string
   status: string; hits: number | null; result_domains: number | null
   domains: number; listed: number; discovered: number; alive: number
-  cluster: string | null; seed_domain: string | null
+  cluster: string | null; cluster_name?: ClusterName | null; cluster_label?: ClusterName | null; seed_domain: string | null
   /** third-party hosts its pages contacted (raw names: always shown defanged), pages = scans */
   hosts: { host: string; pages: number }[]
 }
 /** a WalletConnect / Reown projectId seen on our domains; sources url | dom | kit_js */
 export interface ProjectIdInfo {
   id: string; first_seen: string; last_seen: string; domains: number; listed: number; discovered: number; alive: number
-  sources: string[]; cluster: string | null
+  sources: string[]; cluster: string | null; cluster_name?: ClusterName | null; cluster_label?: ClusterName | null
 }
 /** kit-iocs.csv / kit-iocs.json next to data.json (machine-readable, raw values) */
 export interface IocFiles { csv: string; json: string; generated_at: string; counts: Record<string, number> }
@@ -270,6 +283,10 @@ export interface DomainsTotal {
   /** domains whose site refused the Wayback Machine */
   archive_blocked?: number
   clusters?: DomainCluster[]
+  /** campaigns of our research seeds with their domain counts */
+  campaigns?: Record<string, ClusterName & { domains: number }>
+  /** watched brands (backend brandwatch.py): hosts seen with the official favicon / brand title, how many qualified / were added / are evidence only */
+  brand_watch?: Record<string, { brand: string; label: ClusterName; found: number; qualified: number; added: number; evidence: number }>
   /** top 50 qualified kit files by domains; absent in older data.json */
   kit_files?: KitFile[]
   /** every projectId (max 200); absent in older data.json */

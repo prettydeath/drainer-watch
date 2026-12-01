@@ -21,7 +21,7 @@ drainerwatch = "drainerwatch.cli:main"
 packages = ["drainerwatch"]
 
 [tool.setuptools.package-data]
-drainerwatch = ["template.html"]
+drainerwatch = ["template.html", "data/cluster_names.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

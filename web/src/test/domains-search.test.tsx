@@ -77,7 +77,7 @@ describe('query helpers', () => {
     expect(r.total).toBe(3)
     expect(r.hits.map(h => h.domain)).toEqual(['aaa-drain.com', 'fresh-drain.xyz', 'old-drain.net'])
     expect(r.hits[1]).toEqual({ domain: 'fresh-drain.xyz', first_seen: '2026-11-23T09:00:00Z', sources: ['scamsniffer', 'metamask'],
-      listed: null, dns: '', ips: [], asn: '', archive: '', cluster: '', pivot: false, kits: [], pids: [] })     // old three-column file: the rest is empty
+      listed: null, dns: '', ips: [], asn: '', archive: '', cluster: '', clusterName: '', pivot: false, kits: [], pids: [] })     // old three-column file: the rest is empty
     expect(r.hits[0].first_seen).toBe('')
     expect(searchIndex(INDEX_TEXT, 'metamask').total).toBe(0)           // source names are not domains
     expect(searchIndex(INDEX_TEXT, '2026').total).toBe(0)               // nor are dates

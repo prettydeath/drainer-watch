@@ -139,6 +139,14 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
   blocklisted; then the other sites that served it are added, except sites whose registered domain is over a year old. Only
   urlscan.io is asked. Domains sharing a kit file or a WalletConnect projectId are grouped into clusters. A found domain is a lead,
   not a verdict, and never changes a rating.
+* Research seeds ("found by us"): a seed list from the project's own investigations (`drainerwatch/data/research_iocs.json`): domains,
+  kit backend hosts, WalletConnect projectIds and backend IPs, each with a neutral campaign label and a confidence (confirmed / likely).
+  Technical indicators only: no personal data. The domains are listed on every run, searched on urlscan first (also when they no longer
+  resolve: old scans hold their kit files) and archived first; the IPs are looked up weekly in OTX passive DNS. Never delisted.
+* Brand watch (`drainerwatch/data/brand_watch.json`): sites that impersonate a watched AML / compliance brand (AMLBot first). A page that
+  serves the official brand favicon on a non-official host, or whose title and domain name both carry the brand, is added as found by us
+  with its campaign label ("AMLBot lookalike"); a single weak signal is stored as evidence only. Registered domains over a year old are
+  not added (unless a favicon page scanned in the last 30 days). The favicon is a brand-impersonation signal, never an operator link.
 * Priority: domains we found are resolved, read on urlscan and archived before feed domains. Feed domains are searched on urlscan only
   while they resolve, and archived only when they resolved in the last day and were listed in the last 3 days (most are dead by then).
 * Wayback capture: `https://<domain>/` is sent to Save Page Now, to web.archive.org only; archive.org fetches the page, our runner never
@@ -157,6 +165,10 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
     almost no drainer data today; mostly file hashes.
   * **Chainabuse**: phishing reports with their domains and addresses. A standard key allows 10 calls a month, so it is read
     about every 3 days. A reported address that is already a case links the domain to that case as context. Data from Chainabuse.
+  * **PhishDestroy** (keyless public API, MIT-licensed data): its curated list as a source with real listing dates, delta updates,
+    brand campaigns, its record of our own finds, and same-actor domains of our confirmed seeds. **Registrant groups**: domains
+    grouped by a salted hash of the registrant e-mail (the e-mail itself is never stored or published); a small group that holds a
+    confirmed seed adds its other domains as found by us.
   Shown as "Also reported" on each domain and in the source status note; hashes and ip:port go to `kit-iocs.csv`. None of it
   changes a rating.
 

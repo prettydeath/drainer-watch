@@ -85,6 +85,14 @@ a phishing site is never opened, fetched or executed by us.
   archive.org, not our runner, fetches the page. A capture is best-effort preservation, not proof of content. Snapshot addresses are
   published as text only, never as links: an archived drainer page replays its JavaScript when opened and could still ask the visitor
   to connect a wallet.
+* **Research seeds** (`research.py`, `data/research_iocs.json`). A seed list from the project's own investigations: domains, kit backend
+  hosts, WalletConnect projectIds and backend IPs with a neutral campaign label; no personal data. Treated like kit-pivot finds (found by
+  us, never delisted) and first in the urlscan search, the kit-file harvest and the Wayback queue; IPs go to the OTX passive-DNS pivot
+  once a week (the 50-hostname limit still applies).
+* **Brand watch** (`brandwatch.py`, `data/brand_watch.json`, only with `URLSCAN_API_KEY`). Looks for sites that impersonate a watched
+  brand: `hash:<official favicon sha256>` and `page.title:"..."` searches, one full pass per query and then `date:>now-3d` every 2 h. The
+  official favicon is copied by many operators, so it marks brand impersonation, not one operator. Favicon match (or title and domain
+  name together) adds the host as found by us; one weak signal is kept as evidence only; old registered domains are not added.
 * **Kit pivot** (`pivot.py`, only with `URLSCAN_API_KEY`). Finds phishing domains that are in no blocklist yet. Only urlscan.io is
   asked; we never contact the sites.
   1. For a scanned domain (blocklisted ones first) the urlscan result lists every file the page loaded, with its sha256. Up to 3
@@ -139,6 +147,19 @@ a phishing site is never opened, fetched or executed by us.
   December 2026 that is 23 file hashes and no domain. Chainabuse: phishing reports (domain + chain + address); a reported address
   that we already track on the same chain links the domain to that case (marked "in a Chainabuse report"). The free key allows 10
   calls a month, so it is read about every 3 days.
+* **PhishDestroy** (phishdestroy.io, MIT-licensed data; keyless public API api.destroy.tools, no quota; calls are sequential, a 429 is
+  waited out). Its curated `primary` list is a listing source (`phishdestroy`): the first read takes `listed_since`, so a listing of the
+  last 14 days gets its real date and older ones are baseline; later reads use its delta endpoint from a stored cursor (`removed` clears
+  only this source, so a domain of ours or in another list stays listed; no row is ever deleted). The raw GitHub list is the fallback
+  when the API is down. The `community` list (1.16M names, 25 MB) is not read: in the smoke 515k of it were in none of our lists, ~21%
+  with a crypto word in the name, the rest shops, banks, games. Its brand campaigns for our watched brands are listed by PhishDestroy
+  and get the brand label; they are not "found by us". For our own finds it adds target brand, kit, VirusTotal detections and
+  registration date (`also` line, corroboration only) and a daily check whether it lists them; its same-actor clustering
+  (favicon / kit, not IP alone) from our confirmed seeds adds new domains as found by us (`pd_similar`). Its crypto-scam text list
+  (`phishdestroy_crypto`) is a second small feed. **Registrant groups** (DestroyScammers `data.json`): domains grouped by registrant
+  e-mail; only the grouping is kept (salted hash, never the e-mail, name, phone or photo, and nothing of it is published). A group of
+  at most 50 domains with a confirmed seed gives its other domains as found by us (`registrant`) when they are in a list or resolve
+  now; the page says "same registrant as <seed> (N domains)". Context only: none of it changes a rating.
 
 ## Scanning and limitations
 

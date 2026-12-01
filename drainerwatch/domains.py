@@ -14,7 +14,10 @@
 * Wayback Machine (wayback.py): resolved domains are captured at archive.org before the page disappears.
 * Kit pivot (pivot.py, API key only): the kit files of scanned pages are searched on urlscan by sha256; a file shared by
   blocklisted domains adds the other domains that served it (source `urlscan_pivot`, not a feed) and clusters them.
+* PhishDestroy (intel_phishdestroy.py): its curated list via the keyless API (listed_since, then delta), brand campaigns, per-domain
+  intel for our own finds, same-actor pivot, bulk check; intel_registrant.py groups domains by hashed registrant (no personal data).
 All of it is best effort: run() never raises."""
+import hashlib
 import ipaddress
 import json
 import logging
@@ -29,17 +32,18 @@ import requests
 
 from .constants import (ASN_RECHECK_SEC, CHAINABUSE_TIME_BOX, OTX_TIME_BOX, THREATFOX_TIME_BOX, DNS_ERROR_RETRY_SEC, DNS_MAX_TRIES, DNS_PER_RUN, DNS_RECENT_SEC, DNS_RECHECK_SEC,
                         DNS_TIME_BOX, DNS_WORKERS, DOH_URLS, DOMAIN_FEEDS, DOMAIN_FEED_MAX_BYTES, DOMAIN_FEED_REFRESH_SEC,
-                        DOMAIN_FEED_RETRY_SEC, DOMAIN_PDNS_SOURCE, DOMAIN_PIVOT_SOURCE, DOMAINS_TIME_BOX, FEED_BITS, INTEL_SOURCES, MAX_CLUSTERS_PUBLISHED, MAX_DISCOVERED_PUBLISHED,
+                        DOMAIN_FEED_MIN, DOMAIN_FEED_RETRY_SEC, DOMAIN_PDNS_SOURCE, DOMAIN_PIVOT_SOURCE, DOMAIN_REGISTRANT_SOURCE, DOMAIN_RESEARCH_SOURCE, DOMAIN_SIMILAR_SOURCE, DOMAINS_TIME_BOX, FEED_BITS, INTEL_SOURCES, MAX_CLUSTERS_PUBLISHED, MAX_DISCOVERED_PUBLISHED,
                         MAX_DOMAINS_PUBLISHED,
-                        PIVOT_TIME_BOX, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES, URLSCAN_PACE_SEC, URLSCAN_PER_RUN,
+                        PD_TIME_BOX, PIVOT_TIME_BOX, REGISTRANT_TIME_BOX, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES, URLSCAN_PACE_SEC, URLSCAN_PER_RUN,
                         URLSCAN_QUOTA_CACHE_SEC, URLSCAN_SEARCH_RESERVE, URLSCAN_TIME_BOX,
                         WAYBACK_TIME_BOX)
-from . import wayback
+from . import clnames, wayback
 from .db import meta_get, meta_set
 from .util import env, iso, now_ts, redact
 
 log = logging.getLogger("drainerwatch.domains")
 
+BRAND_TIME_BOX = 15              # seconds of urlscan.io traffic per run for the brand watch pass
 FEED_MIN = 1000                 # a smaller list is a broken download, never a mass delisting
 MAX_LINKED_SHOWN = 5            # linked cases per domain in data.json
 MAX_CASE_DOMAINS = 10           # domains per case file
@@ -54,10 +58,14 @@ TRON_RE = re.compile(r"(?<![0-9A-Za-z])T[1-9A-HJ-NP-Za-km-z]{33}(?![0-9A-Za-z])"
 FEED_MASK = FEED_BITS                                         # sources bits that mean "listed by someone else" (feeds + intel)
 PIVOT_BIT = DOMAIN_PIVOT_SOURCE[1]                            # kit pivot: not a feed, never touched by the feed diff
 PDNS_BIT = DOMAIN_PDNS_SOURCE[1]                              # OTX passive-DNS pivot: found by us too
-OURS_MASK = PIVOT_BIT | PDNS_BIT
+RESEARCH_BIT = DOMAIN_RESEARCH_SOURCE[1]                      # our own research seeds (research.py): found by us, never delisted
+SIMILAR_BIT = DOMAIN_SIMILAR_SOURCE[1]                        # PhishDestroy same-actor pivot: found by us
+REGISTRANT_BIT = DOMAIN_REGISTRANT_SOURCE[1]                  # registrant group of a seed (intel_registrant.py): found by us
+OURS_MASK = PIVOT_BIT | PDNS_BIT | RESEARCH_BIT | SIMILAR_BIT | REGISTRANT_BIT
 assert not OURS_MASK & FEED_MASK
 BIT_NAME = {**{bit: name for name, (bit, _) in DOMAIN_FEEDS.items()}, PIVOT_BIT: DOMAIN_PIVOT_SOURCE[0],
-            **{bit: name for name, bit in INTEL_SOURCES.items()}, PDNS_BIT: DOMAIN_PDNS_SOURCE[0]}
+            **{bit: name for name, bit in INTEL_SOURCES.items()}, PDNS_BIT: DOMAIN_PDNS_SOURCE[0],
+            RESEARCH_BIT: DOMAIN_RESEARCH_SOURCE[0], SIMILAR_BIT: DOMAIN_SIMILAR_SOURCE[0], REGISTRANT_BIT: DOMAIN_REGISTRANT_SOURCE[0]}
 # WalletConnect / Reown projectId: a clustering signal only (most kits fake the modal without one)
 PID_URL_RE = re.compile(r"[?&]projectId=([0-9a-f]{32})(?![0-9a-zA-Z])")
 PID_TEXT_RE = re.compile(r"""projectId["']?\s*[:=]\s*["']([0-9a-f]{32})["']""")
@@ -93,7 +101,13 @@ def _parse_metamask(j):
     return j.get("blacklist", []) if isinstance(j, dict) else []
 
 
-PARSERS = {"scamsniffer": _parse_list, "metamask": _parse_metamask}
+def _parse_text(body):
+    """One entry (domain or URL) per line; blank lines and `#` comments skipped."""
+    return [x for x in (ln.strip() for ln in body.decode("utf-8", "replace").splitlines()) if x and not x.startswith("#")]
+
+
+PARSERS = {"scamsniffer": _parse_list, "metamask": _parse_metamask}      # JSON feeds: parsed JSON -> entries
+TEXT_PARSERS = {"phishdestroy_crypto": _parse_text}                         # text feeds: body bytes -> entries
 
 
 def _get(url, headers=None, timeout=(10, 60), max_bytes=None):
@@ -130,8 +144,8 @@ def ingest_feed(conn, name, now):
         return "not modified"
     if status != 200:
         raise RuntimeError(f"HTTP {status}")
-    feed = {d for d in map(normalize, PARSERS[name](json.loads(body))) if d}
-    if len(feed) < FEED_MIN:
+    feed = {d for d in map(normalize, TEXT_PARSERS[name](body) if name in TEXT_PARSERS else PARSERS[name](json.loads(body))) if d}
+    if len(feed) < DOMAIN_FEED_MIN.get(name, FEED_MIN):
         raise RuntimeError(f"feed too small ({len(feed)})")
     have = dict(conn.execute("SELECT domain,sources FROM domains").fetchall())
     base_done = meta_get(conn, k + "baseline") == "1"
@@ -298,6 +312,22 @@ class _Urlscan:
         res = [r for r in (j.get("results") or []) if isinstance(r, dict)]
         return int(j.get("total") or len(res)), res
 
+    def search_query(self, q, size, max_bytes, after=None):
+        """(total, [result dicts], next `search_after` cursor or None) of any urlscan search query, in urlscan's order (newest
+        first for these queries); `after` = the cursor of the previous page."""
+        params = {"q": q, "size": size}
+        if after:
+            params["search_after"] = after
+        st, body = self._get(f"{URLSCAN}/api/v1/search/", params=params, max_bytes=max_bytes)
+        if st != 200:
+            raise RuntimeError(f"search HTTP {st}")
+        j = json.loads(body)
+        res = [r for r in (j.get("results") or []) if isinstance(r, dict)]
+        nxt = None
+        if res and (j.get("has_more") or len(res) >= size) and isinstance(res[-1].get("sort"), list) and res[-1]["sort"]:       # has_more is not reliable
+            nxt = ",".join(str(x) for x in res[-1]["sort"])
+        return int(j.get("total") or len(res)), res, nxt
+
     def response_text(self, sha, max_bytes):
         """Stored body of a file as text (size-capped; never executed, never written to disk), or None."""
         if not SHA_RE.fullmatch(sha or ""):
@@ -326,11 +356,24 @@ def pick(conn, limit, now):
     """Domains worth a urlscan search: listed, non-baseline, alive (latest DNS answer ok; most blocklist domains are dead by the
     time we see them and a search of a dead one rarely pays off), without a lookup yet; then one recheck of the alive ones
     urlscan did not know yet. Newest first. Domains found by the kit pivot already have their scan and are never searched."""
+    mine = pick_research(conn, limit, now)
+    return mine + pick_rest(conn, max(0, limit - len(mine)), now)
+
+
+def pick_research(conn, limit, now):
+    """Our own research seeds without a lookup yet, alive or not (the old scans hold their kit files); newest first."""
+    return [r[0] for r in conn.execute(
+        "SELECT d.domain FROM domains d LEFT JOIN domain_scans s ON s.domain=d.domain WHERE (d.sources & ?)!=0 AND d.first_seen IS NOT NULL "
+        "AND d.listed=1 AND (s.domain IS NULL OR (s.uuid IS NULL AND s.tries<2 AND s.checked_at<?)) ORDER BY d.first_seen DESC, d.domain LIMIT ?",
+        (RESEARCH_BIT, now - RECHECK_SEC, limit))]
+
+
+def pick_rest(conn, limit, now):
     return [r[0] for r in conn.execute(
         "SELECT d.domain FROM domains d JOIN domain_dns n ON n.domain=d.domain AND n.status='ok' LEFT JOIN domain_scans s ON s.domain=d.domain "
-        "WHERE d.first_seen IS NOT NULL AND d.listed=1 "
+        "WHERE d.first_seen IS NOT NULL AND d.listed=1 AND (d.sources & ?)=0 "
         "AND (s.domain IS NULL OR (s.uuid IS NULL AND s.tries<2 AND s.checked_at<?)) ORDER BY d.first_seen DESC, d.domain LIMIT ?",
-        (now - RECHECK_SEC, limit))]
+        (RESEARCH_BIT, now - RECHECK_SEC, limit))]
 
 
 def quota(conn, us, now):
@@ -400,8 +443,9 @@ def urlscan_pass(conn, now, deadline, limit=URLSCAN_PER_RUN, key=None):
     domains. With the key the searches stop while urlscan's remaining daily search quota is below URLSCAN_SEARCH_RESERVE (kept
     for the kit pivot). Returns counts; stops quietly on 429 / the time box / repeated errors."""
     st = dict(checked=0, found=0, dom=0, links=0, errors=0, stopped=None)
-    dom_todo = pick_dom(conn, limit) if key else []
-    todo = pick(conn, max(0, limit - len(dom_todo)), now)
+    mine = pick_research(conn, limit, now)           # our research seeds are searched before anything else (also before DOM reads)
+    dom_todo = pick_dom(conn, max(0, limit - len(mine))) if key else []
+    todo = mine + pick_rest(conn, max(0, limit - len(mine) - len(dom_todo)), now)
     if not todo and not dom_todo:
         return st
     us = _Urlscan(deadline, key)
@@ -732,6 +776,23 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
     except Exception as e:  # noqa: BLE001
         log.warning("domain feeds failed: %s", redact(e))
     try:
+        from . import research                      # lazy: research imports this module
+        res = research.sync(conn, now)
+        if res:
+            out["research"] = res
+    except Exception as e:  # noqa: BLE001
+        log.warning("research seeds failed: %s", redact(e))
+    try:
+        from . import intel_phishdestroy            # lazy: imports this module
+        box = min(PD_TIME_BOX, t_end - _clock())
+        if box > 3:
+            res = intel_phishdestroy.phishdestroy_pass(conn, now, _clock() + box)
+            if res:
+                out["phishdestroy"] = res
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        log.warning("phishdestroy pass failed: %s", redact(e))
+    try:
         box = min(DNS_TIME_BOX, t_end - _clock())
         if box > 3:
             out["dns"] = dns_pass(conn, now, _clock() + box, dns_limit or DNS_PER_RUN)
@@ -753,6 +814,16 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
     except Exception as e:  # noqa: BLE001
         conn.rollback()
         log.warning("pivot pass failed: %s", redact(e))
+    try:
+        from . import brandwatch                    # lazy: brandwatch imports this module
+        box = min(BRAND_TIME_BOX, t_end - _clock())
+        if box > 3:
+            res = brandwatch.brand_pass(conn, now, _clock() + box, env("URLSCAN_API_KEY"))
+            if res.get("searches") or res.get("stopped") or res.get("errors"):
+                out["brand"] = res
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        log.warning("brand watch failed: %s", redact(e))
     from . import intel_chainabuse, intel_otx, intel_threatfox   # other intel sources: own cadence, mostly "not due"
     for name, fn, keyname, tbox in (("otx", intel_otx.otx_pass, "OTX_API_KEY", OTX_TIME_BOX),
                                     ("threatfox", intel_threatfox.threatfox_pass, "ABUSECH_AUTH_KEY", THREATFOX_TIME_BOX),
@@ -764,6 +835,16 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         except Exception as e:  # noqa: BLE001
             conn.rollback()
             log.warning("%s pass failed: %s", name, redact(e))
+    try:
+        from . import intel_registrant
+        box = min(REGISTRANT_TIME_BOX, t_end - _clock())
+        if box > 3:
+            res = intel_registrant.registrant_pass(conn, now, _clock() + box)
+            if res.get("note") != "not due":
+                out["registrant"] = res
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        log.warning("registrant pass failed: %s", redact(e))
     try:
         box = min(WAYBACK_TIME_BOX, t_end - _clock())
         if box > 3:
@@ -825,6 +906,7 @@ def payload(conn, contracts, now):
 
     from . import pivot                             # lazy: pivot imports this module
     member, clusters = pivot.clusters(conn)
+    cl_by_id = {c["id"]: c for c in clusters}
     q = ("SELECT d.domain,d.sources,d.first_seen,s.uuid,s.scanned_at,s.ip,s.asn,s.asnname,s.country,s.title,s.url "
          "FROM domains d LEFT JOIN domain_scans s ON s.domain=d.domain WHERE d.listed=1 AND d.first_seen IS NOT NULL")
     # order: domains we discovered (kit pivot, in no feed) first, then feed domains; newest first in each. Discovered rows have
@@ -842,6 +924,11 @@ def payload(conn, contracts, now):
     kits = pivot.row_kits(conn, [e["domain"] for e in rows])
     from . import intel
     also = intel.row_also(conn, [e["domain"] for e in rows])
+    from . import research
+    from . import brandwatch
+    names_ = [e["domain"] for e in rows]
+    camp = {**brandwatch.row_info(conn, names_), **research.row_info(conn, names_)}      # a research campaign wins over a brand label
+    camp_names = {**brandwatch.labels(), **research.campaign_labels()}
     for e in rows:
         e["dns"] = dns.get(e["domain"])
         e["alive"] = bool(e["dns"] and e["dns"]["status"] == "ok")
@@ -851,17 +938,24 @@ def payload(conn, contracts, now):
         e["shared_platform"] = p
         e["pivot"] = piv.get(e["domain"])
         e["cluster"] = member.get(e["domain"])
+        if e["cluster"]:
+            e["cluster_label"] = cl_by_id[e["cluster"]]["label"]
         e["project_ids"] = pids.get(e["domain"], [])
         if kits.get(e["domain"]):
             e["kit_hashes"] = kits[e["domain"]]
         if also.get(e["domain"]):
             e["also"] = also[e["domain"]]
+        if camp.get(e["domain"]) in camp_names:
+            e["campaign"] = camp[e["domain"]]
+            e["campaign_label"] = camp_names[e["campaign"]]
     total["resolved"] = sum(1 for e in rows if e["dns"] and e["dns"]["status"] == "ok")
     total["alive"] = one("SELECT COUNT(*) FROM domains d JOIN domain_dns n ON n.domain=d.domain AND n.status='ok' WHERE d.listed=1")
     total["discovered"] = one("SELECT COUNT(*) FROM domains WHERE listed=1 AND (sources & ?)=0", FEED_MASK)
     total["archive_blocked"] = one("SELECT COUNT(*) FROM domain_archive WHERE status='blocked'")
     total["clusters"] = clusters[:MAX_CLUSTERS_PUBLISHED]
-    total["kit_files"], total["project_ids"] = pivot.published(pivot.indicators(conn, member))
+    total["kit_files"], total["project_ids"] = pivot.published(pivot.indicators(conn, member, cl_by_id))
+    total["campaigns"] = {k: dict(camp_names[k], domains=n) for k, n in sorted(research.counts(conn).items()) if k in camp_names}
+    total["brand_watch"] = brandwatch.summary(conn)
     total["sources_status"] = intel.status(conn)
     total["top_asn"] = top_asn(conn, d7)
     total["shared_hosts"] = shared_hosts(conn, d7)
@@ -881,8 +975,10 @@ INDEX_FILE = "domains-index.txt"
 #   domain, first_seen (ISO or empty = baseline), sources (comma-joined names), listed (1|0), dns (ok|nx|noanswer|error|empty),
 #   ips (current IPs, comma-joined, max 4), asn (ASN digits of the first current IP), archive (Wayback snapshot yyyymmddhhmmss,
 #   `blocked`, or empty), cluster (kit / projectId cluster id or empty), pivot (1 = found by us: kit pivot or passive DNS, else empty),
-#   kits (12-char sha256 prefixes of its qualified kit files, comma-joined, max 5), pids (its WalletConnect projectIds, comma-joined)
-INDEX_COLUMNS = ("domain", "first_seen", "sources", "listed", "dns", "ips", "asn", "archive", "cluster", "pivot", "kits", "pids")
+#   kits (12-char sha256 prefixes of its qualified kit files, comma-joined, max 5), pids (its WalletConnect projectIds, comma-joined),
+#   cluster_name (English cluster label `<Theme>_<hash10>`, empty without a cluster)
+INDEX_COLUMNS = ("domain", "first_seen", "sources", "listed", "dns", "ips", "asn", "archive", "cluster", "pivot", "kits", "pids",
+                 "cluster_name")
 INDEX_MAX_IPS = 4
 DNS_CODE = {"ok": "ok", "nxdomain": "nx", "noanswer": "noanswer", "error": "error"}
 
@@ -900,7 +996,8 @@ def _index_sig(conn):
         one("SELECT COUNT(*),COALESCE(MAX(searched_at),0) FROM kit_hashes"),
         one("SELECT COUNT(*),COALESCE(MAX(seen_at),0) FROM domain_projectids"),
         one("SELECT COUNT(*),COALESCE(MAX(harvested_at),0) FROM scan_harvest"),
-        "cols" + str(len(INDEX_COLUMNS))))
+        one("SELECT COUNT(*),COALESCE(MAX(scanned_at),0) FROM domain_scans"),                     # page titles feed the cluster names
+        "cols" + str(len(INDEX_COLUMNS)) + "|" + hashlib.sha256(clnames.override_signature().encode("utf-8")).hexdigest()[:16]))
 
 
 def write_index(conn, site_dir, now):
@@ -929,7 +1026,8 @@ def write_index(conn, site_dir, now):
             arch[r[0]] = r[2]
         elif r[1] == "blocked":
             arch[r[0]] = "blocked"
-    member, _ = pivot.clusters(conn)
+    member, cls = pivot.clusters(conn)
+    cname = {c["id"]: c["label"]["en"] for c in cls}
     ioc = pivot.index_fields(conn)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
@@ -940,7 +1038,7 @@ def write_index(conn, site_dir, now):
             buf.append("\t".join((d, iso(fs) if fs else "", names.get(src) or "", "1" if listed else "0",
                                   DNS_CODE.get((dns.get(d) or ("",))[0], ""), ",".join(x[0] for x in ip[:INDEX_MAX_IPS]),
                                   next((x[1] for x in ip if x[1]), "") or "", arch.get(d, ""), member.get(d, ""),
-                                  "1" if src & OURS_MASK else "", *ioc.get(d, ("", "")))) + "\n")
+                                  "1" if src & OURS_MASK else "", *ioc.get(d, ("", "")), cname.get(member.get(d), ""))) + "\n")
             if len(buf) >= 50000:
                 f.write("".join(buf))
                 buf = []

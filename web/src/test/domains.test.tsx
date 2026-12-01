@@ -61,7 +61,7 @@ describe('Drainer domains', () => {
     const sec = document.querySelector('#domains') as HTMLElement
     expect(sec.querySelector('[data-dom-24h]')!.textContent).toBe('2')
     expect(sec.querySelector('[data-dom-7d]')!.textContent).toBe('2')
-    expect(sec.querySelectorAll('tbody tr').length).toBe(5)
+    expect(sec.querySelectorAll('[data-domain-row]').length).toBe(5)
     expect(within(sec).getByText('fresh-drain[.]xyz')).toBeTruthy()
     expect(sec.textContent).not.toContain('fresh-drain.xyz')                       // only the defanged form is on screen
     expect(sec.querySelector('a[href*="fresh-drain"]')).toBeNull()                 // never a link to the phishing site
@@ -77,13 +77,17 @@ describe('Drainer domains', () => {
     expect(within(sec).getByText('no A record')).toBeTruthy()
     expect(sec.querySelector('[data-shared-host]')!.textContent).toContain('shared host: pages.dev')
     expect(sec.textContent).toContain('urlscan saw 5.5.5.5')                         // urlscan IP differs from DNS
-    expect(sec.querySelector('[data-top-asn]')!.textContent).toBe('Hosting of new domains: AS13335 CLOUDFLARENET - Cloudflare, Inc. (41) · AS24940 HETZNER-AS (3)')
-    expect(sec.querySelector('[data-shared-hosts]')!.textContent).toContain('pages.dev (12)')
+    const hosting = sec.querySelector('details[data-dom-hosting]') as HTMLDetailsElement
+    expect(hosting.open).toBe(false)                                                  // collapsed by default
+    expect(hosting.querySelector('summary')!.textContent).toBe('Hosting of new domains: 2 networks, 1 free platforms')
+    expect(sec.querySelector('[data-top-asn]')!.textContent).toContain('AS13335 CLOUDFLARENET - Cloudflare, Inc.41')
+    expect(sec.querySelector('[data-top-asn]')!.textContent).toContain('AS24940 HETZNER-AS3')
+    expect(sec.querySelector('[data-shared-hosts]')!.textContent).toContain('pages.dev12')
     expect(sec.textContent).toContain('ASNs from Team Cymru')
     expect(sec.querySelector('a[href*="188.114"]')).toBeNull()                       // IPs are text too
     expect(sec.textContent).not.toMatch(/\bT[123]\b/)                              // ratings are named, never coded
     fireEvent.click(within(sec).getByRole('button', { name: 'Tied to a tracked address' }))
-    expect(sec.querySelectorAll('tbody tr').length).toBe(1)
+    expect(sec.querySelectorAll('[data-domain-row]').length).toBe(1)
     fireEvent.click(sec.querySelector('button.domchip') as HTMLElement)             // the chip opens the case file
     await waitFor(() => expect(document.querySelector('[data-case="' + c0.chain + ':' + c0.address + '"]')).toBeTruthy(), { timeout: 15000 })
   })

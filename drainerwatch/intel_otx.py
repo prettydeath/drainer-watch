@@ -140,13 +140,21 @@ def enrich(conn, c, now, st):
 def pick_pdns(conn, now, limit=None):
     """[(ip, seed domain)]: current IPv4 of alive listed domains (ours first, newest first), ASN known and not skipped."""
     limit = OTX_PDNS_PER_PASS if limit is None else limit
+    # our own research IPs first (seed None): known-bad backend / hosting IPs, no ASN or CDN check, once a week each
+    mine = [(r[0], None) for r in conn.execute(
+        "SELECT r.ip FROM research_ips r LEFT JOIN otx_pdns_ips p ON p.ip=r.ip WHERE p.ip IS NULL OR p.checked_at<? OR "
+        "(p.status='error' AND p.checked_at<?) ORDER BY r.role!='backend', r.campaign, r.ip LIMIT ?",
+        (now - OTX_PDNS_RECHECK_SEC, now - ERROR_RETRY_SEC, limit))]
+    if len(mine) >= limit:
+        return mine
     rows = conn.execute(
         "SELECT i.ip,d.domain,a.asn FROM domains d JOIN domain_dns n ON n.domain=d.domain AND n.status='ok' "
         "JOIN domain_ips i ON i.domain=d.domain AND i.last_seen=n.resolved_at JOIN ip_asn a ON a.ip=i.ip "
         "LEFT JOIN otx_pdns_ips p ON p.ip=i.ip WHERE d.listed=1 AND d.first_seen IS NOT NULL AND a.asn IS NOT NULL AND "
         "(p.ip IS NULL OR p.checked_at<? OR (p.status='error' AND p.checked_at<?)) ORDER BY (d.sources & ?)!=0, d.first_seen DESC, "
         "d.domain, i.ip", (now - OTX_PDNS_RECHECK_SEC, now - ERROR_RETRY_SEC, dm.FEED_MASK)).fetchall()
-    out, seen = [], set()
+    out, seen = list(mine), {ip for ip, _ in mine}
+    limit = max(0, limit)
     for ip, d, asn in rows:
         if ip in seen or str(asn) in PDNS_SKIP_ASNS or dm.shared_platform(d):
             continue
@@ -185,7 +193,7 @@ def apply_pdns(conn, ip, seed, records, now):
         for r in conn.execute(f"SELECT domain,sources,listed FROM domains WHERE domain IN ({','.join('?' * len(part))})", part):
             have[r[0]] = r
     others = [h for h in names if h != seed and h in have and have[h]["listed"]]
-    if not others:
+    if not others and seed is not None:             # seed None = a research IP: known bad, nothing else is required
         return "no_other", 0
     added = 0
     for h in sorted(names, key=lambda x: -hosts[x][1]):

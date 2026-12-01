@@ -60,7 +60,10 @@ LABELS_REFRESH_SEC = 24 * 3600
 DOMAIN_FEEDS = {      # name -> (bit in domains.sources, url)
     "scamsniffer": (1, "https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/domains.json"),
     "metamask": (2, "https://raw.githubusercontent.com/MetaMask/eth-phishing-detect/main/src/config.json"),
+    # spmedia's crypto-scam list as mirrored by PhishDestroy (URLs, one per line, `#` comments); text feed, ~1500 entries
+    "phishdestroy_crypto": (512, "https://raw.githubusercontent.com/phishdestroy/Crypto-Scam-and-Crypto-Phishing-Threat-Intel-Feed/main/detected_urls.txt"),
 }
+DOMAIN_FEED_MIN = {"phishdestroy_crypto": 300}      # smaller list = broken download (default FEED_MIN in domains.py)
 DOMAIN_FEED_REFRESH_SEC = 6 * 3600
 DOMAIN_FEED_RETRY_SEC = 3600       # after a failed download
 DOMAIN_FEED_MAX_BYTES = 80 * 2 ** 20
@@ -135,8 +138,17 @@ PIVOT_CDN_HOSTS = (                # library / CDN / analytics / wallet-SDK host
 # other intel sources (intel_*.py), each optional (skipped without its key), each its own pass with a small time box and its own
 # cadence (most runs do nothing for them). Their domains are listing sources like the feeds (bits below are in FEED_BITS) but
 # additive: a source never delists anything; the first read of a source is its baseline (first_seen NULL).
-INTEL_SOURCES = {"otx": 8, "threatfox": 16, "chainabuse": 32}       # name -> bit in domains.sources
+INTEL_SOURCES = {"otx": 8, "threatfox": 16, "chainabuse": 32, "phishdestroy": 256}       # name -> bit in domains.sources
 DOMAIN_PDNS_SOURCE = ("otx_pdns", 64)       # found by us via OTX passive DNS (not a listing source)
+# the project's own research (research.py, data/research_iocs.json): domains from our investigations, loaded on every run. Found by us
+# (like the kit pivot): not a feed, never delisted; they get first place in the urlscan search, the hash pivot harvest and Wayback.
+DOMAIN_RESEARCH_SOURCE = ("research", 128)
+# PhishDestroy (intel_phishdestroy.py, keyless public API https://api.destroy.tools, MIT-licensed data): `phishdestroy` (256) = its curated
+# `primary` list (a listing source), `phishdestroy_crypto` (512, DOMAIN_FEEDS) = the crypto-scam text list. Found by us (not lists):
+# `pd_similar` = same-actor domains of our confirmed seeds, `registrant` = other domains of a registrant group that holds a seed
+# (DestroyScammers; grouping only, e-mails never stored). Bits are contiguous (the index file builds a name per bit combination).
+DOMAIN_SIMILAR_SOURCE = ("pd_similar", 1024)
+DOMAIN_REGISTRANT_SOURCE = ("registrant", 2048)
 FEED_BITS = sum(b for b, _ in DOMAIN_FEEDS.values()) | sum(INTEL_SOURCES.values())   # sources that mean "listed by someone else"
 OTX_API = "https://otx.alienvault.com/api/v1"
 OTX_PULSES = {"6b0ddd395020f744ca731710": "PhishDestroy - Live phishing domains (last 30 days)"}   # id -> name. Despite its
@@ -187,7 +199,7 @@ CHAINABUSE_MIN_SEC = 2 * 3600      # never more often than this
 CHAINABUSE_CATEGORIES = ("PHISHING",)   # one call per category per read
 CHAINABUSE_TIME_BOX = 10
 CHAINABUSE_CHAINS = {"ETH": "eth", "BINANCE": "bsc", "BASE": "base", "TRON": "tron"}   # chains we track; others stored as is
-DOMAINS_TIME_BOX = 150            # whole domain step inside `finish` (feeds + DNS + urlscan + pivot + wayback)
+DOMAINS_TIME_BOX = 170            # whole domain step inside `finish` (feeds + DNS + urlscan + pivot + wayback)
 MAX_DOMAINS_PUBLISHED = 300        # data.json `domains`
 MAX_DISCOVERED_PUBLISHED = 150     # room reserved in `domains` for the last week's domains found by us (listed first)
 MAX_CLUSTERS_PUBLISHED = 20
@@ -754,3 +766,32 @@ TRON_GENERIC_MAX_LOOKUPS = 80        # contract-info lookups per run for the gen
 TRON_GENERIC_RESERVE = 100           # ... never touching the last 100 of the run's contract lookups (kit rules)
 SCORE.update({"tron_eoa_pull": 15, "tron_eoa_pull_multi": 25, "tron_contract_pull": 10, "tron_contract_pull_multi": 15,
               "tron_max_approval": 10})
+
+# ---- PhishDestroy ----
+PD_API = "https://api.destroy.tools"
+PD_RAW_LIST = "https://raw.githubusercontent.com/phishdestroy/destroylist/main/list.txt"     # fallback when the API is down
+PD_LIST = "primary"                # curated list: community (1.19M aggregated sources) is far too broad, see docs/method.md
+PD_TIME_BOX = 40                   # seconds per run for the whole PhishDestroy pass (list first: a first full read, steady state: ~12 s)
+PD_PACE_SEC = 0.35                 # pause between API calls (sequential; Retry-After is honoured)
+PD_FEED_SEC = 6 * 3600             # list / delta cadence
+PD_FEED_MAX_BYTES = 40 * 2 ** 20
+PD_FRESH_SEC = 14 * 24 * 3600      # a first read dates only listings of the last 14 days (listed_since); older ones are baseline
+PD_BRAND_SEC = 24 * 3600           # brand campaigns, daily
+PD_BRAND_PAGE = 500
+PD_BRAND_MAX_PAGES = 4
+PD_INTEL_SEC = 24 * 3600           # /v1/intel cache per domain
+PD_INTEL_PER_RUN = 10
+PD_SIMILAR_SEC = 7 * 24 * 3600     # /v1/similar per seed
+PD_SIMILAR_PER_RUN = 4
+PD_SIMILAR_LIMIT = 50
+PD_CHECK_SEC = 24 * 3600           # /v1/check/bulk of our own domains, daily
+PD_CHECK_BATCH = 500
+# registrant grouping (DestroyScammers data/data.json): pivot only, daily
+DESTROYSCAMMERS_URL = "https://raw.githubusercontent.com/phishdestroy/DestroyScammers/main/data/data.json"
+REGISTRANT_SEC = 24 * 3600
+REGISTRANT_TIME_BOX = 20
+REGISTRANT_MAX_BYTES = 40 * 2 ** 20
+REGISTRANT_MAX_GROUP = 50          # a larger group is a registrar / privacy-proxy address, not one operator
+REGISTRANT_SALT = "drainer-watch/registrant/v1"
+REGISTRANT_RESOLVE_PER_RUN = 20    # candidates in no list must resolve now (DoH)
+REGISTRANT_MAX_TRIES = 3

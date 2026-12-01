@@ -1,0 +1,1225 @@
+{
+ "campaigns": {
+  "fake_aml_check": {
+   "en": "Fake AML wallet check (AMLBot brand) and its exchanger lures",
+   "uk": "Фейкова AML-перевірка (бренд AMLBot) і її обмінники-приманки"
+  },
+  "tron_trust_aml": {
+   "en": "TRON drainer posing as a Trust Wallet / Bybit AML check",
+   "uk": "TRON-дрейнер під «AML-перевірку» Trust Wallet / Bybit"
+  },
+  "explorerbit_aml": {
+   "en": "AMLBot-clone USDT drainer and its DeFi lures",
+   "uk": "Клон AMLBot-дрейнера USDT і його DeFi-приманки"
+  },
+  "amlbot_lookalike": {
+   "en": "AMLBot lookalike (same kit, other operators)",
+   "uk": "Двійник AMLBot (той самий набір, інші оператори)"
+  }
+ },
+ "domains": [
+  {
+   "domain": "aml-bot-trust.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlbot-pro.top",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlboteu.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-23"
+  },
+  {
+   "domain": "amlcheckverify.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlmonitors.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlmonitors.net",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlonce.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlxbot.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amshopi.shop",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "challenge-aml.one",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "dropppp.sbs",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "freebot-aml.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "global-trust-security.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "goaml.my",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "oneaml.info",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "probybit-app.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "safepalstaking.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "tetraex.net",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "theamlchecker.icu",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "trust-security-services.com",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "walletscan.cc",
+   "campaign": "amlbot_lookalike",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "dep-v-bomja.com",
+   "campaign": "explorerbit_aml",
+   "role": "backend",
+   "confidence": "confirmed",
+   "first_seen": "2026-06-24"
+  },
+  {
+   "domain": "dep-vv-bomja.com",
+   "campaign": "explorerbit_aml",
+   "role": "backend",
+   "confidence": "confirmed",
+   "first_seen": "2026-06-27"
+  },
+  {
+   "domain": "aerodrome.nexus",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aerodrone.trade",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aerodrone.trading",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "agbexplorercheck.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-bit-scan.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-bitexplorer.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-checkservice.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-checkwallet.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-explorer-check.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-explorer-service.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-explorercheck.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-scanner-bot.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-search.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-service-check.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-service-scan.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-servicecheck.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-usdt-scan.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-usdtbit.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "aml-usdtscan.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlbot-check.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlcheck-service.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlcheck-usdt.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlchecks.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-06-24"
+  },
+  {
+   "domain": "amlcheckservice.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlexplorer-service.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlexplorercheck.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlonline-check.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlresearch.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlscanservice.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlusdt-explorer.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "asterdex.live",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": null
+  },
+  {
+   "domain": "bit-aml-check.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "bit-aml-scan.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": null
+  },
+  {
+   "domain": "bitcheck-usdt.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "botcheckaml.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "check-aml-bot.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "checkaml.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "checkamlservice.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-aml-checker.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-aml-service.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-bit.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-bitaml.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-usdt.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-usdt.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-usdtbit.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-wallet-check.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-wallet.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "explorer-your-usdt.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": null
+  },
+  {
+   "domain": "explorerbit.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-05"
+  },
+  {
+   "domain": "explorerservice-aml.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "online-explorer.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "relay-bridge.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "scan-amlbit.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "search-aml.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "usdt-amlscan.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "usdt-amlscan.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "usdtbit-explorer.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "usdtcheck-aml.com",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wallet-check.net",
+   "campaign": "explorerbit_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlbotpro.org",
+   "campaign": "fake_aml_check",
+   "role": "backend",
+   "confidence": "confirmed",
+   "first_seen": null
+  },
+  {
+   "domain": "api.amlbotpro.org",
+   "campaign": "fake_aml_check",
+   "role": "backend",
+   "confidence": "confirmed",
+   "first_seen": null
+  },
+  {
+   "domain": "24exservice.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-08"
+  },
+  {
+   "domain": "aml-guards.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-03-26"
+  },
+  {
+   "domain": "amlbotcontrol.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "amlbotcontrol.org",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-06-01"
+  },
+  {
+   "domain": "amlbotxcheck.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-06"
+  },
+  {
+   "domain": "amlcontrolbot.org",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-06-01"
+  },
+  {
+   "domain": "amlexbot.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "amlexbotcheck.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-06"
+  },
+  {
+   "domain": "amlexcheckbot.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-29"
+  },
+  {
+   "domain": "amlguardbot.org",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-08-01"
+  },
+  {
+   "domain": "amlguarder.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "amlguarder.org",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-04-26"
+  },
+  {
+   "domain": "amlprobot.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-09-22"
+  },
+  {
+   "domain": "amlratebot.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "amlreportbot.org",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-08-24"
+  },
+  {
+   "domain": "amlriskbot.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-06"
+  },
+  {
+   "domain": "amlriskcheck.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "amlscanbot.org",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-08-01"
+  },
+  {
+   "domain": "amlscorebot.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "amlsecure.org",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": null
+  },
+  {
+   "domain": "amltockencheck.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-12"
+  },
+  {
+   "domain": "amltockencontrol.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-12"
+  },
+  {
+   "domain": "amlxcheck.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-06"
+  },
+  {
+   "domain": "amlxcheckbot.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-06"
+  },
+  {
+   "domain": "cryptomuspayments.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-16"
+  },
+  {
+   "domain": "ex24change.org",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-19"
+  },
+  {
+   "domain": "ex24global.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-06"
+  },
+  {
+   "domain": "ex24space.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-10"
+  },
+  {
+   "domain": "exch24global.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "exch24service.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-10"
+  },
+  {
+   "domain": "exchangeservice24.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-27"
+  },
+  {
+   "domain": "safe-review.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-20"
+  },
+  {
+   "domain": "safepal-report.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-20"
+  },
+  {
+   "domain": "safepalcontrol.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-18"
+  },
+  {
+   "domain": "tgrexchange.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "tgrexglobal.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-19"
+  },
+  {
+   "domain": "tgrexservice.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-10"
+  },
+  {
+   "domain": "tgrxchange.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "tiger-exchange.world",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-11"
+  },
+  {
+   "domain": "tigerexservice.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-10"
+  },
+  {
+   "domain": "tigerxswap.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-06"
+  },
+  {
+   "domain": "trust-screen.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-20"
+  },
+  {
+   "domain": "trusteeplusbot.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-04"
+  },
+  {
+   "domain": "trusteepluscheck.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-04"
+  },
+  {
+   "domain": "turboexchange.org",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-19"
+  },
+  {
+   "domain": "turboexglobal.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-10"
+  },
+  {
+   "domain": "turboexpro.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "turboexservice.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-06"
+  },
+  {
+   "domain": "turboservicex.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-10"
+  },
+  {
+   "domain": "turboxpro.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "twriskcheck.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-18"
+  },
+  {
+   "domain": "xchange24pro.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-20"
+  },
+  {
+   "domain": "xchange24service.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-27"
+  },
+  {
+   "domain": "xchange24world.com",
+   "campaign": "fake_aml_check",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-27"
+  },
+  {
+   "domain": "awdawdefgrt4twgnmrteg.uk",
+   "campaign": "tron_trust_aml",
+   "role": "backend",
+   "confidence": "confirmed",
+   "first_seen": "2026-06-18"
+  },
+  {
+   "domain": "grandmother-journals.uk",
+   "campaign": "tron_trust_aml",
+   "role": "backend",
+   "confidence": "confirmed",
+   "first_seen": "2025-10-31"
+  },
+  {
+   "domain": "byconnect.net",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-05-05"
+  },
+  {
+   "domain": "coinbaseclaim.com",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-08-19"
+  },
+  {
+   "domain": "coinora.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-07-27"
+  },
+  {
+   "domain": "confidence-point.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-07-21"
+  },
+  {
+   "domain": "coreverify.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-07-24"
+  },
+  {
+   "domain": "deepcheck.cc",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-08"
+  },
+  {
+   "domain": "deepchecks.cc",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-12"
+  },
+  {
+   "domain": "justdaolend.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-07-29"
+  },
+  {
+   "domain": "rampnetworkrewards.com",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-24"
+  },
+  {
+   "domain": "secure-review.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-07-24"
+  },
+  {
+   "domain": "swft-swap.us",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-01-27"
+  },
+  {
+   "domain": "tron-chain.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-08-03"
+  },
+  {
+   "domain": "tron-hub.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-08-03"
+  },
+  {
+   "domain": "troncards.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-08-04"
+  },
+  {
+   "domain": "tronchecks.cc",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2025-11-18"
+  },
+  {
+   "domain": "trust-card.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-06-24"
+  },
+  {
+   "domain": "trust-monitor.org",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-06-18"
+  },
+  {
+   "domain": "trustscard.uk",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-07-17"
+  },
+  {
+   "domain": "trustwallet.mx",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2025-12-17"
+  },
+  {
+   "domain": "veriscan.org",
+   "campaign": "tron_trust_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-07-14"
+  }
+ ],
+ "project_ids": [
+  {
+   "id": "84877d1da21eda517e9a8c6ad8602887",
+   "campaign": "fake_aml_check"
+  },
+  {
+   "id": "174a14dd0a7c5e5eb57b5d542c8ae441",
+   "campaign": "tron_trust_aml"
+  },
+  {
+   "id": "10867d81c46cffabe5327d4a91e41d81",
+   "campaign": "tron_trust_aml"
+  },
+  {
+   "id": "7295a7618fdf2fb5556a636c3d4a783d",
+   "campaign": "tron_trust_aml"
+  },
+  {
+   "id": "bc1e73466dd4a2ec1f2af1e1979e2c12",
+   "campaign": "explorerbit_aml"
+  },
+  {
+   "id": "7b8f794f82cc801b53a85b7ada744337",
+   "campaign": "explorerbit_aml"
+  }
+ ],
+ "ips": [
+  {
+   "ip": "138.124.62.107",
+   "campaign": "fake_aml_check",
+   "role": "backend"
+  },
+  {
+   "ip": "138.124.250.87",
+   "campaign": "fake_aml_check",
+   "role": "backend"
+  },
+  {
+   "ip": "194.113.235.200",
+   "campaign": "fake_aml_check",
+   "role": "backend"
+  },
+  {
+   "ip": "145.249.109.15",
+   "campaign": "fake_aml_check",
+   "role": "backend"
+  },
+  {
+   "ip": "193.39.208.198",
+   "campaign": "tron_trust_aml",
+   "role": "backend"
+  },
+  {
+   "ip": "185.214.74.197",
+   "campaign": "tron_trust_aml",
+   "role": "hosting"
+  },
+  {
+   "ip": "147.45.67.163",
+   "campaign": "tron_trust_aml",
+   "role": "hosting"
+  },
+  {
+   "ip": "85.120.217.17",
+   "campaign": "amlbot_lookalike",
+   "role": "hosting"
+  },
+  {
+   "ip": "146.19.125.53",
+   "campaign": "amlbot_lookalike",
+   "role": "hosting"
+  },
+  {
+   "ip": "31.77.147.88",
+   "campaign": "amlbot_lookalike",
+   "role": "hosting"
+  },
+  {
+   "ip": "91.92.34.224",
+   "campaign": "amlbot_lookalike",
+   "role": "hosting"
+  }
+ ]
+}

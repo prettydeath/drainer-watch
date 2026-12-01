@@ -1,0 +1,196 @@
+{
+ "brands": [
+  {
+   "key": "amlbot",
+   "brand": "AMLBot",
+   "official_domains": [
+    "amlbot.com"
+   ],
+   "favicon_sha256": [
+    "5f5e527b934604aca616122cb13de8a844caa057dc72d8e9310086998f6c61a7"
+   ],
+   "title_patterns": [
+    "AML Bot",
+    "AMLBot",
+    "Web3 AML Checker",
+    "Comprehensive Crypto Compliance Solution",
+    "The full-fledged crypto compliance solution",
+    "AML Check"
+   ],
+   "name_tokens": {
+    "base": [
+     "aml"
+    ],
+    "any": [
+     "bot",
+     "check",
+     "checker",
+     "scan",
+     "scanner",
+     "radar",
+     "guard",
+     "risk",
+     "score",
+     "clear",
+     "explorer",
+     "usdt",
+     "trx",
+     "trc",
+     "verify",
+     "secure",
+     "report",
+     "control",
+     "x"
+    ]
+   },
+   "favicon_requires": "none",
+   "label": {
+    "en": "AMLBot lookalike",
+    "uk": "Двійник AMLBot"
+   }
+  },
+  {
+   "key": "sumsub",
+   "brand": "Sumsub",
+   "official_domains": [
+    "sumsub.com"
+   ],
+   "favicon_sha256": [
+    "8cd30c2d757521ea03179debd4176c10effc6f7466cee29784a5e3aa733ef31f"
+   ],
+   "title_patterns": [
+    "Sumsub",
+    "KYC Compliance Solutions"
+   ],
+   "name_tokens": {
+    "base": [
+     "sumsub"
+    ],
+    "any": [
+     "risk",
+     "scan",
+     "report",
+     "crypto",
+     "aml",
+     "kyc",
+     "verify",
+     "check",
+     "fix",
+     "analyse",
+     "analyze",
+     "audit",
+     "wallet",
+     "bot"
+    ]
+   },
+   "favicon_requires": "name_or_title",
+   "label": {
+    "en": "Sumsub lookalike",
+    "uk": "Двійник Sumsub"
+   }
+  },
+  {
+   "key": "crystal",
+   "brand": "Crystal",
+   "official_domains": [
+    "crystalblockchain.com",
+    "crystalintelligence.com"
+   ],
+   "favicon_sha256": [
+    "42c27836b0b27c512dfc67971ee85073f1316a1e96f0083b0a860c5f7d1a6419"
+   ],
+   "title_patterns": [
+    "Crystal Intelligence",
+    "Crystal Blockchain",
+    "Crystal Expert"
+   ],
+   "name_tokens": {
+    "base": [
+     "crystal"
+    ],
+    "any": [
+     "aml",
+     "check",
+     "scan",
+     "risk",
+     "blockchain",
+     "intelligence",
+     "report"
+    ]
+   },
+   "favicon_requires": "name_or_title",
+   "label": {
+    "en": "Crystal lookalike",
+    "uk": "Двійник Crystal"
+   }
+  },
+  {
+   "key": "chainalysis",
+   "brand": "Chainalysis",
+   "official_domains": [
+    "chainalysis.com"
+   ],
+   "favicon_sha256": [
+    "c52a6903f965fd63222aa446d05be3851285c1cd37fa5d8865a9079d269c3e18"
+   ],
+   "title_patterns": [
+    "Chainalysis"
+   ],
+   "name_tokens": {
+    "base": [
+     "chainalysis",
+     "chainsnalyses",
+     "chainanalysis"
+    ],
+    "any": [
+     "aml",
+     "check",
+     "scan",
+     "risk",
+     "report",
+     "kyt",
+     "metrics",
+     "wallet",
+     "bot"
+    ]
+   },
+   "favicon_requires": "name_or_title",
+   "label": {
+    "en": "Chainalysis lookalike",
+    "uk": "Двійник Chainalysis"
+   }
+  },
+  {
+   "key": "misttrack",
+   "brand": "MistTrack",
+   "official_domains": [
+    "misttrack.io",
+    "slowmist.com"
+   ],
+   "favicon_sha256": [
+    "48fa40975b1e0eb72e72007b61a370f64161b84a53214a82e270abae86cb4b54"
+   ],
+   "title_patterns": [
+    "MistTrack"
+   ],
+   "name_tokens": {
+    "base": [
+     "misttrack"
+    ],
+    "any": [
+     "aml",
+     "check",
+     "scan",
+     "demo",
+     "report",
+     "bot"
+    ]
+   },
+   "favicon_requires": "name_or_title",
+   "label": {
+    "en": "MistTrack lookalike",
+    "uk": "Двійник MistTrack"
+   }
+  }
+ ]
+}

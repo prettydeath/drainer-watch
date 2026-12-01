@@ -106,7 +106,7 @@ def mark(conn, src, now, status, note=None, ok=None):
 def status(conn):
     """{source: {status, checked, at, domains}} for data.json `domains_total.sources_status`."""
     out = {}
-    for src, bit in INTEL_SOURCES.items():
+    for src, bit in (*INTEL_SOURCES.items(), ("registrant", dm.REGISTRANT_BIT)):      # registrant: grouping source, domains = taken from groups
         k = f"intel:{src}"
         st = meta_get(conn, k + ":status")
         at = int(meta_get(conn, k + ":at", "0") or 0)
@@ -178,6 +178,7 @@ ALSO_ITEMS = 3
 
 def row_also(conn, names):
     """{domain: [also entries]} for the published rows: other sources that list it.
+    phishdestroy: {src, n: 1, pd {...compact fields}} for our own finds (its /v1/intel record and / or its list verdict);
     otx: {src, n (pulses), items [{id, name}]} (lookup count when larger than the pulses we read);
     threatfox: {src, n, items [{id, name}]}; chainabuse: {src, n (reports), addresses [{chain, address}] max 3}."""
     out = {}
@@ -191,8 +192,13 @@ def row_also(conn, names):
         for r in conn.execute(f"SELECT domain,chain,address,COUNT(DISTINCT report_id) n FROM chainabuse_addrs WHERE domain IN ({qs}) AND "
                               f"address!='' GROUP BY domain,chain,address ORDER BY n DESC, chain, address", part):
             addrs.setdefault(r[0], []).append(dict(chain=r[1], address=r[2]))
+        pdi = {r["domain"]: r for r in conn.execute(f"SELECT * FROM pd_intel WHERE found=1 AND domain IN ({qs})", part)}
+        pdc = {r["domain"]: r for r in conn.execute(f"SELECT * FROM pd_check WHERE threat=1 AND domain IN ({qs})", part)}
         for d in part:
             lst = []
+            pd = pd_entry(pdi.get(d), pdc.get(d))
+            if pd:
+                lst.append(dict(src="phishdestroy", n=1, pd=pd))
             items = ev.get((d, "otx"), [])
             o = info.get(d)
             if o and o["pulses"]:
@@ -215,6 +221,17 @@ def row_also(conn, names):
     return out
 
 
+def pd_entry(i, c):
+    """Compact PhishDestroy facts of one of our finds, or None. `i` = pd_intel row (found), `c` = pd_check row (threat). No empty fields."""
+    out = {}
+    if i is not None:
+        out.update(brand=i["brand"], kit=i["kit"], drainer=i["drainer"] if i["drainer"] not in ("clean", "none", "unknown") else None, scam=i["scam"], vt=i["vt"], vt_vendors=i["vt_vendors"],
+                   gsb=bool(i["gsb"]) or None, created=i["created"], status=i["status"])
+    if c is not None:
+        out.update(listed_in=c["listed_in"], severity=c["severity"], since=c["since"])
+    return {k: v for k, v in out.items() if v not in (None, "")} or None
+
+
 IOC_TYPES = {"sha256": "sha256", "md5": "md5", "ip_port": "ip_port", "url": "url"}
 
 
@@ -225,5 +242,5 @@ def ioc_rows(conn):
         out.append(dict(type=r["type"], value=r["value"], first_seen=iso(r["first_seen"]) if r["first_seen"] else "",
                         last_seen=iso(r["last_seen"]) if r["last_seen"] else "", domains=None, listed=None, found_by_us=None,
                         cluster="", status="", size=None, path="", source=r["source"], name=(r["name"] or "")[:120],
-                        tags=r["tags"] or ""))
+                        tags=r["tags"] or "", cluster_name=""))
     return out

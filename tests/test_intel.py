@@ -385,14 +385,14 @@ def test_payload_sources_status_and_ioc_files(monkeypatch, tmp_path):
     info = p["domains_total"]["ioc_files"]
     assert info["counts"] == {"sha256": 1, "md5": 1, "ip_port": 1, "url": 1}
     rows = (tmp_path / "site" / "kit-iocs.csv").read_text(encoding="utf-8").splitlines()
-    assert rows[0].endswith(",source,name,tags")
+    assert rows[0].endswith(",source,name,tags,cluster_name")
     assert any(r.startswith("ip_port,198.51.100.9:8443,") and ",threatfox," in r for r in rows)
     j = json.loads((tmp_path / "site" / "kit-iocs.json").read_text(encoding="utf-8"))
     assert {x["source"] for x in j} == {"threatfox"}
 
 
 def test_found_by_us_and_listing_bits():
-    assert domains.OURS_MASK == domains.PIVOT_BIT | domains.PDNS_BIT and not domains.OURS_MASK & domains.FEED_MASK
+    assert domains.OURS_MASK == (domains.PIVOT_BIT | domains.PDNS_BIT | domains.RESEARCH_BIT | domains.SIMILAR_BIT | domains.REGISTRANT_BIT) and not domains.OURS_MASK & domains.FEED_MASK
     assert {domains.BIT_NAME[b] for b in (8, 16, 32, 64)} == {"otx", "threatfox", "chainabuse", "otx_pdns"}
     from drainerwatch import wayback
     assert wayback.FEED_MASK == domains.FEED_MASK

@@ -28,7 +28,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .constants import (DOMAIN_FEEDS, FEED_BITS, WAYBACK_BLOCKED_RETRY_SEC, WAYBACK_CDX_MIN_AGE_SEC, WAYBACK_COOLDOWN_SEC, WAYBACK_DNS_FRESH_SEC,
+from .constants import (DOMAIN_FEEDS, DOMAIN_RESEARCH_SOURCE, FEED_BITS, WAYBACK_BLOCKED_RETRY_SEC, WAYBACK_CDX_MIN_AGE_SEC, WAYBACK_COOLDOWN_SEC, WAYBACK_DNS_FRESH_SEC,
                         WAYBACK_FEED_MAX_AGE_SEC, WAYBACK_MAX_PENDING, WAYBACK_MAX_TRIES, WAYBACK_PACE_ANON_SEC, WAYBACK_PACE_SEC,
                         WAYBACK_PER_RUN, WAYBACK_PER_RUN_ANON, WAYBACK_RETRY_SEC, WAYBACK_SCAN_FRESH_SEC)
 from .db import meta_get, meta_set
@@ -46,6 +46,7 @@ PENDING_EXPIRE_SEC = 2 * 3600   # the SPN2 status API keeps a job for about an h
 MAX_BODY = 1 << 20
 STOP_STATUS = {429, 520, 521, 522, 523}
 FEED_MASK = FEED_BITS                       # feeds + intel sources: listed by someone else
+RESEARCH_BIT = DOMAIN_RESEARCH_SOURCE[1]    # our own research seeds: first in the queue
 BLOCKED_EXT = {"error:blocked", "error:blocked-url", "error:forbidden", "error:no-access"}
 BUSY_EXT = {"error:user-session-limit", "error:too-many-requests", "error:concurrent-captures"}
 PENDING_RECENT_SEC = 600
@@ -221,7 +222,8 @@ def candidates(conn, now, limit=CANDIDATES):
             "LEFT JOIN domain_archive a ON a.domain=d.domain WHERE d.listed=1 AND d.first_seen IS NOT NULL AND " + due)
     args = (WAYBACK_MAX_TRIES, now - WAYBACK_RETRY_SEC, WAYBACK_MAX_TRIES, now - WAYBACK_BLOCKED_RETRY_SEC)
     ours = conn.execute(base + " AND (d.sources & ?)=0 AND (n.status='ok' OR (COALESCE(a.tries,0)=0 AND s.scanned_at>=?)) "
-                        "ORDER BY d.first_seen DESC, d.domain LIMIT ?", args + (FEED_MASK, now - WAYBACK_SCAN_FRESH_SEC, limit)).fetchall()
+                        "ORDER BY (d.sources & ?)=0, d.first_seen DESC, d.domain LIMIT ?",
+                        args + (FEED_MASK, now - WAYBACK_SCAN_FRESH_SEC, RESEARCH_BIT, limit)).fetchall()
     feed = conn.execute(base + " AND (d.sources & ?)!=0 AND n.status='ok' AND n.resolved_at>=? AND d.first_seen>=? "
                         "ORDER BY d.first_seen DESC, d.domain LIMIT ?",
                         args + (FEED_MASK, now - WAYBACK_DNS_FRESH_SEC, now - WAYBACK_FEED_MAX_AGE_SEC, max(0, limit - len(ours)))).fetchall()

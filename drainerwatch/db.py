@@ -175,6 +175,40 @@ CREATE TABLE IF NOT EXISTS chainabuse_addrs (    -- (domain, chain, address) pai
     report_id TEXT NOT NULL, domain TEXT NOT NULL, chain TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY (report_id, domain, chain, address)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_caddr_dom ON chainabuse_addrs(domain);
+-- the project's own research seeds (research.py; loaded from data/research_iocs.json, content signature in meta)
+CREATE TABLE IF NOT EXISTS research_domains (
+    domain TEXT PRIMARY KEY, campaign TEXT NOT NULL, role TEXT, confidence TEXT
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS research_ips (ip TEXT PRIMARY KEY, campaign TEXT NOT NULL, role TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS research_pids (id TEXT PRIMARY KEY, campaign TEXT NOT NULL) WITHOUT ROWID;
+-- brand watch (brandwatch.py): one row per (host, brand, signal) seen on urlscan, and the decision per (host, brand)
+CREATE TABLE IF NOT EXISTS brand_evidence (
+    domain TEXT NOT NULL, brand TEXT NOT NULL, signal TEXT NOT NULL, uuid TEXT, scanned_at INTEGER, title TEXT, apex_age INTEGER,
+    seen_at INTEGER, PRIMARY KEY (domain, brand, signal)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS brand_hosts (          -- decision added | listed (already known) | evidence | aged
+    domain TEXT NOT NULL, brand TEXT NOT NULL, decision TEXT NOT NULL, via TEXT, seen_at INTEGER, PRIMARY KEY (domain, brand)
+) WITHOUT ROWID;
+-- PhishDestroy (intel_phishdestroy.py): /v1/intel of our own finds, /v1/check/bulk of them, /v1/similar seeds already searched
+CREATE TABLE IF NOT EXISTS pd_intel (
+    domain TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, found INTEGER NOT NULL, brand TEXT, drainer TEXT, kit TEXT, scam TEXT, vt INTEGER,
+    vt_vendors INTEGER, gsb INTEGER, bl_hits INTEGER, created TEXT, detected TEXT, status TEXT, favicon TEXT
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pd_check (            -- does PhishDestroy list a domain of ours (any of its lists)
+    domain TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, threat INTEGER NOT NULL, severity TEXT, listed_in TEXT, since TEXT
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pd_similar_seeds (    -- status ok|unknown|error; found = same-actor rows seen, added = new domains taken
+    domain TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, status TEXT NOT NULL, found INTEGER, added INTEGER
+) WITHOUT ROWID;
+-- registrant grouping (intel_registrant.py): grp = salted hash of the registrant e-mail (the e-mail itself is never stored or published)
+CREATE TABLE IF NOT EXISTS registrant_domains (
+    grp TEXT NOT NULL, domain TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (grp, domain)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_regd_domain ON registrant_domains(domain);
+CREATE TABLE IF NOT EXISTS registrant_pending (  -- candidate in no list: must resolve before it is taken; state pending|dead|added
+    domain TEXT PRIMARY KEY, grp TEXT NOT NULL, seed TEXT NOT NULL, size INTEGER NOT NULL, state TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
+    checked_at INTEGER
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS alerted (chain TEXT NOT NULL, address TEXT NOT NULL, tier TEXT, sent_at INTEGER,
     PRIMARY KEY (chain, address));
 """

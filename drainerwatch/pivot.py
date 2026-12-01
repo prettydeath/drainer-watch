@@ -24,6 +24,7 @@ import math
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
+from . import clnames
 from . import domains as dm
 from .constants import (PIVOT_BODIES_PER_RUN, PIVOT_BODY_MAX_BYTES, PIVOT_CDN_HOSTS, PIVOT_HARVEST_PER_RUN, PIVOT_HASHES_PER_SCAN,
                         PIVOT_MAX_APEX_AGE_DAYS, PIVOT_MAX_NEW_PER_HASH, PIVOT_MAX_TOTAL, PIVOT_MIN_LISTED, PIVOT_MIN_LISTED_SHARE,
@@ -198,12 +199,14 @@ def backfill_hosts(conn):
 
 
 def pick_harvest(conn, limit, now):
-    """Scans of listed non-baseline domains not harvested yet (blocklisted ones first, then newest); a failed one after a day."""
+    """Scans of listed non-baseline domains not harvested yet (our research seeds first - their kit files are the best seeds -, then
+    blocklisted ones, then newest); a failed one after a day."""
     return conn.execute(
         "SELECT s.domain,s.uuid,COALESCE(h.tries,0) tries FROM domain_scans s JOIN domains d ON d.domain=s.domain "
         "LEFT JOIN scan_harvest h ON h.uuid=s.uuid WHERE s.uuid IS NOT NULL AND d.listed=1 AND d.first_seen IS NOT NULL AND "
         "(h.uuid IS NULL OR (h.status='error' AND h.tries<2 AND h.harvested_at<?)) "
-        "ORDER BY (d.sources & ?)=0, d.first_seen DESC, d.domain LIMIT ?", (now - ERROR_RETRY_SEC, dm.FEED_MASK, limit)).fetchall()
+        "ORDER BY (d.sources & ?)=0, (d.sources & ?)=0, d.first_seen DESC, d.domain LIMIT ?",
+        (now - ERROR_RETRY_SEC, dm.RESEARCH_BIT, dm.FEED_MASK, limit)).fetchall()
 
 
 def pick_search(conn, limit, now):
@@ -461,7 +464,8 @@ class _UF:
 def clusters(conn):
     """({domain: cluster id}, [cluster dicts, largest first]). Domains joined by a qualified kit file (scan resources + pivot
     evidence) or a shared projectId; a cluster has two domains at least. Id: `k_` + first 10 hex of its smallest qualified
-    file hash, else `p_` + first 10 hex of its smallest projectId."""
+    file hash, else `p_` + first 10 hex of its smallest projectId. `name` / `label` = {en, uk} readable names (clnames.py; the
+    label is `<Theme>_<hash10>`); the id stays the key everywhere."""
     uf = _UF()
     qual = {r[0]: (r[1] or "") for r in conn.execute("SELECT hash,project_ids FROM kit_hashes WHERE status='qualified'")}
     for h, pids in qual.items():
@@ -483,7 +487,12 @@ def clusters(conn):
     for x in list(uf.p):
         comp.setdefault(uf.find(x), []).append(x)
     seen = {r[0]: r[1] for r in conn.execute("SELECT domain,MAX(scanned_at) FROM domain_scans WHERE uuid IS NOT NULL GROUP BY domain")}
-    member, out = {}, []
+    member, out, ovr = {}, [], clnames._overrides()
+    in_cl = sorted({n[2:] for nodes in comp.values() for n in nodes if n.startswith("d:")} if len(comp) else ())
+    titles = {}                                               # urlscan page titles of the clustered domains (naming only)
+    for part in _chunks(in_cl):
+        for r in conn.execute(f"SELECT domain,title FROM domain_scans WHERE title IS NOT NULL AND domain IN ({','.join('?' * len(part))})", part):
+            titles[r[0]] = r[1]
     for nodes in comp.values():
         ds = sorted(n[2:] for n in nodes if n.startswith("d:"))
         if len(ds) < 2:
@@ -495,7 +504,8 @@ def clusters(conn):
             member[d] = cid
         newest = sorted(ds, key=lambda d: (-(known[d]["first_seen"] or 0), d))
         last = max([seen.get(d) or 0 for d in ds] + [known[d]["first_seen"] or 0 for d in ds])
-        out.append(dict(id=cid, domains=len(ds), listed=sum(1 for d in ds if known[d]["sources"] & dm.FEED_MASK and known[d]["listed"]),
+        name = clnames.cluster_name(cid, ds, titles, ovr)
+        out.append(dict(id=cid, name=name, label=clnames.cluster_label(cid, name), domains=len(ds), listed=sum(1 for d in ds if known[d]["sources"] & dm.FEED_MASK and known[d]["listed"]),
                         discovered=sum(1 for d in ds if not known[d]["sources"] & dm.FEED_MASK and known[d]["listed"]),
                         hashes=len(hs), project_ids=ps[:5], sample=newest[:3], last_seen=iso(last) if last else ""))
     out.sort(key=lambda c: (-c["domains"], c["id"]))
@@ -532,7 +542,8 @@ KIT_HOSTS_SHOWN = 5                # hosts per kit file in data.json
 INDEX_MAX_KITS = 5                 # 12-char kit prefixes per domain in domains-index.txt
 IOC_CSV, IOC_JSON = "kit-iocs.csv", "kit-iocs.json"
 IOC_COLUMNS = ("type", "value", "first_seen", "last_seen", "domains", "listed", "found_by_us", "cluster", "status", "size", "path",
-               "source", "name", "tags")   # source urlscan | otx | threatfox; name / tags = malware or pulse name and tags (intel rows)
+               "source", "name", "tags", "cluster_name")   # source urlscan | otx | threatfox; name / tags = malware or pulse name and tags
+# (intel rows); cluster_name = English cluster label `<Theme>_<hash10>` (last column: older readers of the first 14 keep working)
 
 
 def _chunks(xs, n=400):
@@ -585,17 +596,24 @@ def _cluster_of(ds, member):
     return cs[0] if cs else None
 
 
+def _cluster_names(cid, names):
+    """name / label fields next to a cluster id: {cluster_name, cluster_label} ({en, uk} each, or None without a cluster)."""
+    c = names.get(cid) if cid else None
+    return dict(cluster_name=c["name"] if c else None, cluster_label=c["label"] if c else None)
+
+
 def _iso(ts):
     return iso(ts) if ts else ""
 
 
-def indicators(conn, member=None):
+def indicators(conn, member=None, names=None):
     """{kits, project_ids, hosts}: every qualified kit file, every WalletConnect projectId and every third-party host the pages of a
     qualified kit file contacted, with first / last seen, domain counts (ours: total, in a blocklist, found by us, alive) and the
     cluster; largest first. A kit file's times are urlscan scan times (else the newest scans of its domains); a projectId's are
-    the runs that saw it."""
-    if member is None:
-        member, _ = clusters(conn)
+    the runs that saw it. `names` = {cluster id: cluster dict} (clusters()); cluster_name / cluster_label are added next to `cluster`."""
+    if member is None or names is None:
+        member, cls = clusters(conn)
+        names = {c["id"]: c for c in cls}
     kd = kit_domains(conn)
     pd = {}
     for r in conn.execute("SELECT project_id,domain,source,COALESCE(first_seen,seen_at) f,seen_at l FROM domain_projectids"):
@@ -630,11 +648,11 @@ def indicators(conn, member=None):
             kits.append(dict(sha256=k["hash"], size=k["size"], mime=k["mime"], path=k["path"],
                              first_seen=_iso(k["first_seen"] or (min(ts) if ts else None)),
                              last_seen=_iso(k["last_seen"] or (max(ts) if ts else None)), status=k["status"], hits=k["total"],
-                             result_domains=k["distinct_n"], **_counts(ds, info), cluster=_cluster_of(ds, member),
-                             seed_domain=k["first_domain"], hosts=[dict(host=x["host"], pages=x["pages"]) for x in hosts]))
+                             result_domains=k["distinct_n"], **_counts(ds, info), cluster=(cl := _cluster_of(ds, member)),
+                             **_cluster_names(cl, names), seed_domain=k["first_domain"], hosts=[dict(host=x["host"], pages=x["pages"]) for x in hosts]))
     kits.sort(key=lambda x: (-x["domains"], -(x["hits"] or 0), x["sha256"]))
     pids = [dict(id=p, first_seen=_iso(e["first"]), last_seen=_iso(e["last"]), **_counts(e["domains"], info), sources=sorted(e["sources"]),
-                 cluster=_cluster_of(e["domains"], member)) for p, e in pd.items()]
+                 cluster=(cl := _cluster_of(e["domains"], member)), **_cluster_names(cl, names)) for p, e in pd.items()]
     pids.sort(key=lambda x: (-x["domains"], x["id"]))
     hosts = {}
     for sha, rows in kh.items():
@@ -643,7 +661,8 @@ def indicators(conn, member=None):
             e["kits"].add(sha)
             e["first"], e["last"] = _lo(e["first"], x["first_seen"]), _hi(e["last"], x["last_seen"])
     host_list = [dict(host=host, first_seen=_iso(e["first"]), last_seen=_iso(e["last"]), **_counts(host_doms.get(host, set()), info),
-                      kits=len(e["kits"]), cluster=_cluster_of(host_doms.get(host, set()), member)) for host, e in hosts.items()]
+                      kits=len(e["kits"]), cluster=(cl := _cluster_of(host_doms.get(host, set()), member)),
+                      **_cluster_names(cl, names)) for host, e in hosts.items()]
     host_list.sort(key=lambda x: (-x["domains"], x["host"]))
     return dict(kits=kits, project_ids=pids, hosts=host_list)
 
@@ -682,17 +701,21 @@ def index_fields(conn):
     return {d: (",".join(sorted(kits.get(d, ()))[:INDEX_MAX_KITS]), ",".join(sorted(pids.get(d, ())))) for d in set(kits) | set(pids)}
 
 
+def _en(x):
+    return (x.get("cluster_label") or {}).get("en", "")
+
+
 def ioc_rows(ind):
     """IOC rows (IOC_COLUMNS) with raw values: the files are for machines; the web UI defangs hosts."""
     out = [dict(type="sha256", value=k["sha256"], first_seen=k["first_seen"], last_seen=k["last_seen"], domains=k["domains"],
                 listed=k["listed"], found_by_us=k["discovered"], cluster=k["cluster"] or "", status=k["status"], size=k["size"],
-                path=k["path"] or "", source="urlscan", name="", tags="") for k in ind["kits"]]
+                path=k["path"] or "", source="urlscan", name="", tags="", cluster_name=_en(k)) for k in ind["kits"]]
     out += [dict(type="walletconnect_project_id", value=p["id"], first_seen=p["first_seen"], last_seen=p["last_seen"], domains=p["domains"],
                  listed=p["listed"], found_by_us=p["discovered"], cluster=p["cluster"] or "", status="", size=None, path="",
-                 source="urlscan", name="", tags="") for p in ind["project_ids"]]
+                 source="urlscan", name="", tags="", cluster_name=_en(p)) for p in ind["project_ids"]]
     out += [dict(type="kit_host", value=h["host"], first_seen=h["first_seen"], last_seen=h["last_seen"], domains=h["domains"],
                  listed=h["listed"], found_by_us=h["discovered"], cluster=h["cluster"] or "", status="", size=None, path="",
-                 source="urlscan", name="", tags="") for h in ind["hosts"]]
+                 source="urlscan", name="", tags="", cluster_name=_en(h)) for h in ind["hosts"]]
     return out
 
 
@@ -705,7 +728,8 @@ def write_iocs(conn, site_dir, now, ind=None):
     from pathlib import Path
     from . import intel
     ind = ind if ind is not None else indicators(conn)
-    rows = ioc_rows(ind) + intel.ioc_rows(conn)
+    from . import brandwatch, research
+    rows = ioc_rows(ind) + research.ioc_rows(conn) + brandwatch.ioc_rows(conn) + intel.ioc_rows(conn)
     if not rows:
         return None
     buf = io.StringIO()

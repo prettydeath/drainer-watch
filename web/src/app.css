@@ -496,6 +496,13 @@ html[lang="uk"] .member .t { font-size: 12px; }
 .dom-stats dd { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums lining-nums; }
 .dom-line { margin: 0 0 6px; font-size: 13.5px; line-height: 1.5; max-width: 110ch; overflow-wrap: anywhere; }
 .dom-line .muted { margin-right: 4px; }
+.dom-hosting { margin: 0 0 8px; font-size: 13px; max-width: 110ch; }
+.dom-hosting > summary { cursor: pointer; padding: 2px 0; }
+.dom-hosting-body { max-height: 220px; overflow: auto; margin-top: 4px; border: 1px solid var(--rule); }
+.dom-hosting-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dom-hosting-tbl th { text-align: left; font-weight: 600; padding: 4px 8px; position: sticky; top: 0; background: var(--bg, #fff); }
+.dom-hosting-tbl td { padding: 2px 8px; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+.dom-hosting-tbl td.num { text-align: right; white-space: nowrap; width: 1%; }
 .dom-notes { margin: 10px 0 2px; padding: 10px 2px 0 18px; border-top: 1px solid var(--rule); font-size: 12.5px; line-height: 1.5; color: var(--muted-foreground); max-width: 120ch; }
 .dom-notes li { margin: 0 0 3px; }
 @media (max-width: 600px) { .dom-stats { gap: 8px 18px; } .dom-stats dd { font-size: 17px; } }
@@ -523,3 +530,6 @@ html[lang="uk"] .member .t { font-size: 12px; }
 .dom-ca { display: block; text-align: left; padding: 0; }
 .dom-ca-addr { overflow-wrap: anywhere; word-break: break-all; }
 .ledger.rank .dom-also, .ledger.rank .dom-ids { display: flex; }   /* over `.ledger.rank .sub { display: block }` */
+/* cluster labels are long: wrap inside the cell, never widen the table */
+.dom-clbtn { display: inline-block; max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.dom-campaign { display: block; overflow-wrap: anywhere; font-size: 12.5px; }
