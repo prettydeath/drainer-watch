@@ -15,6 +15,14 @@
   "amlbot_lookalike": {
    "en": "AMLBot lookalike (same kit, other operators)",
    "uk": "Двійник AMLBot (той самий набір, інші оператори)"
+  },
+  "ms_drainer_fake_aml": {
+   "en": "MS Drainer fake AML / wallet-check fronts (EVM)",
+   "uk": "Фейкові AML-перевірки на наборі MS Drainer (EVM)"
+  },
+  "ms_drainer_other_tenants": {
+   "en": "MS Drainer kit: other tenants (own backends)",
+   "uk": "Набір MS Drainer: інші орендарі (власні бекенди)"
   }
  },
  "domains": [
@@ -1130,6 +1138,811 @@
    "role": "lure",
    "confidence": "likely",
    "first_seen": "2026-07-14"
+  },
+  {
+   "domain": "drinnnnnnnkk.sbs",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "backend",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-10"
+  },
+  {
+   "domain": "ld-kyc-amlbot-host.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-15"
+  },
+  {
+   "domain": "ld-aml-skantron-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-19"
+  },
+  {
+   "domain": "ld-aml-amlbot-host.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-23"
+  },
+  {
+   "domain": "wkld-hi-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-moorh-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-mine-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-kelly-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-snack-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-chekwalletclick-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-safecheck-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-17"
+  },
+  {
+   "domain": "wkld-gv-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-17"
+  },
+  {
+   "domain": "wkld-abduljalal-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-26"
+  },
+  {
+   "domain": "wkld-gift-chekwallet-xyz.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-amsal-chekwallet-xyz.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-22"
+  },
+  {
+   "domain": "wkld-gift-kripto-casa.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-backends-kripto-casa.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-19"
+  },
+  {
+   "domain": "wkld-safe-kripto-autos.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-mens-kripto-autos.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-click-kripto-surf.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-18"
+  },
+  {
+   "domain": "wkld-gifty-kripto-surf.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-19"
+  },
+  {
+   "domain": "wkld-funds-kripto-surf.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-21"
+  },
+  {
+   "domain": "wkld-brown-kripto-surf.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-22"
+  },
+  {
+   "domain": "wkld-tradingbot-kripto-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-21"
+  },
+  {
+   "domain": "wkld-binancechristmaspackage-kripto-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-26"
+  },
+  {
+   "domain": "wkld-coin-tron-network-xyz.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-mohmoh-tron-network-xyz.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-19"
+  },
+  {
+   "domain": "wkld-play-tron-network-xyz.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-22"
+  },
+  {
+   "domain": "wkld-mahiro-netwoekxyz-tron-network-xyz.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-23"
+  },
+  {
+   "domain": "wkld-unknown-tron-network-xyz.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-25"
+  },
+  {
+   "domain": "wkld-safe-tron-network-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-16"
+  },
+  {
+   "domain": "wkld-tron-tron-network-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-24"
+  },
+  {
+   "domain": "wkld-vrrified-tron-network-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-26"
+  },
+  {
+   "domain": "wkld-binance-campaign-tron-network-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-19"
+  },
+  {
+   "domain": "wkld-kesh-tron-network-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-23"
+  },
+  {
+   "domain": "wkld-money-tron-network-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-24"
+  },
+  {
+   "domain": "wkld-jhvjm-tron-network-casa.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-19"
+  },
+  {
+   "domain": "wkld-gift-tron-network-casa.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-21"
+  },
+  {
+   "domain": "wkld-kyc-tron-network-lol.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-24"
+  },
+  {
+   "domain": "wkld-giftcard-walletcard-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-17"
+  },
+  {
+   "domain": "wkld-connect-walletcard-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-22"
+  },
+  {
+   "domain": "wkld-prinz-walletcard-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-24"
+  },
+  {
+   "domain": "wkld-trongift-walletcard-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-25"
+  },
+  {
+   "domain": "aml.skantron.click",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-10-25"
+  },
+  {
+   "domain": "safe.kripto.autos",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-17"
+  },
+  {
+   "domain": "safecheck.chekwallet.click",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-21"
+  },
+  {
+   "domain": "unknown.tron-network.xyz",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-26"
+  },
+  {
+   "domain": "domennnuuuii.sbs",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-11-13"
+  },
+  {
+   "domain": "ld-aml-kyc-trust-info.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "ld-kyc-trust-info.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-abby-tron-network-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-aien-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-airdrop-tron-network-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-amsal-tron-network-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-bygj-tron-network-lol.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-card-walletcard-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-craft-kripto-autos.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-dmcash-tron-network-lol.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-freegift-tron-network-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-gift-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-gift-kripto-autos.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-gift-kripto-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-gift-tron-network-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-gift-tron-network-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-gift-tron-network-lol.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-gift-walletcard-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-glitch-tron-network-xyz.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-gv-tron-network-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-identity-walletcard-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-idk-kripto-cam.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-kyc-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-kyc-kripto-autos.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-kyc-walletcard-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-playyourdomaincom-tron-network-lol.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-real-tron-network-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-rosetron-networkcasa-tron-network-casa.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-sawant-kripto-autos.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-tron-airdrop-tron-network-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-tron-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-tron-tron-network-xyz.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-verified-walletcard-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-wallet-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "wkld-worldwide-chekwallet-click.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "ms-drainer-landing.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-12"
+  },
+  {
+   "domain": "landing-worker-aviator.pages.dev",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-11"
+  },
+  {
+   "domain": "free100usd.tron-network.cam",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-12-01"
+  },
+  {
+   "domain": "skantron.click",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-09-09"
+  },
+  {
+   "domain": "chekwallet.click",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "kripto.autos",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "tron-network.xyz",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "confirmed",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "amlbot.host",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-16"
+  },
+  {
+   "domain": "kyc-trust.info",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-22"
+  },
+  {
+   "domain": "walletcard.click",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "chekwallet.xyz",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "chekwallet.cam",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "chekwallet.lat",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "chekwallet.shop",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "kripto.casa",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "kripto.cam",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "kripto.surf",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "kripto.lat",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "tron-network.lol",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "tron-network.casa",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "tron-network.shop",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "tron-network.click",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "tron-network.cam",
+   "campaign": "ms_drainer_fake_aml",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-02"
+  },
+  {
+   "domain": "cursaw.us",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-04"
+  },
+  {
+   "domain": "hyperliqapp.net",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-02"
+  },
+  {
+   "domain": "trustwlcard.com",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-10-02"
+  },
+  {
+   "domain": "testlinktrc.icu",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-11-03"
+  },
+  {
+   "domain": "honeyevmone.xyz",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-14"
+  },
+  {
+   "domain": "testalltime.pro",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "lure",
+   "confidence": "likely",
+   "first_seen": "2026-09-24"
+  },
+  {
+   "domain": "snupfop.pro",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "backend",
+   "confidence": "likely",
+   "first_seen": "2026-09-25"
+  },
+  {
+   "domain": "bonus-casino.games",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "backend",
+   "confidence": "likely",
+   "first_seen": null
+  },
+  {
+   "domain": "gamessscheckinfo.pro",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "backend",
+   "confidence": "likely",
+   "first_seen": null
   }
  ],
  "project_ids": [
@@ -1156,6 +1969,10 @@
   {
    "id": "7b8f794f82cc801b53a85b7ada744337",
    "campaign": "explorerbit_aml"
+  },
+  {
+   "id": "61cb704eeafaa41c97d99183ed9a1a14",
+   "campaign": "ms_drainer_fake_aml"
   }
  ],
  "ips": [
@@ -1213,6 +2030,11 @@
    "ip": "91.92.34.224",
    "campaign": "amlbot_lookalike",
    "role": "hosting"
+  },
+  {
+   "ip": "192.162.199.203",
+   "campaign": "ms_drainer_other_tenants",
+   "role": "backend"
   }
  ]
 }
