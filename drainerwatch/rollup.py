@@ -3,7 +3,7 @@ import hashlib
 import json
 from collections import defaultdict
 
-from . import bytecode, fpguard, policy, tradeguard, wrules
+from . import bytecode, depsweep, fpguard, policy, tradeguard, wrules
 from .constants import (ALLOWLIST, CODEHASH_CLUSTER_MIN, INTEL_CSV, TRON_PULL_MULTI, CHAINS, AMM_FACTORIES, D4_MIN_TXS, D10_MIN_VICTIMS, D10_WINDOW, KIT_PUBLIC_CONTRACTS,
                         KIT_VANITY_RE, MALICIOUS_CATEGORIES, MIN_USD, ONESHOT_T1_WORKERS, POOL_SELECTORS, TRON_ALLOWLIST, TRON_FEE_MIN_HITS,
                         OPERATOR_WALLET_T2, SERIAL_DEPLOYER_T2, TRON_PERM_T2, TRON_PREFUND_T2, VANITY_MIN_APPROVERS)
@@ -64,7 +64,8 @@ UNVERIFIED_SPLIT_KEEP = {"kit_signature", "owner_gated_puller", "family_match", 
                          "bait_payable", "kit_exact", "kit_public", "pays_known_operator", "ms_deadline", "vanity_drainer"}
 # own evidence that was capped: never re-raised by cross-chain twins (K14) or cluster inheritance
 CAPPED_LABELS = {"unpriced_capped", "verified_capped", "tron_split_capped", "unverified_split_capped",
-                 "service_sweep_capped", "custody_contract_capped", tradeguard.CAP_TRADE, tradeguard.CAP_SETTLE}
+                 "service_sweep_capped", "custody_contract_capped", tradeguard.CAP_TRADE, tradeguard.CAP_SETTLE,
+                 depsweep.CAP}
 # any cap (own evidence judged a service / trade / weak-only): such a row neither lends its tier to a cluster nor is
 # raised by W12 / W13 re-tiering (that would re-read WEAK labels the policy already discounted)
 ANY_CAP = CAPPED_LABELS | policy.CAP_LABELS
@@ -340,6 +341,7 @@ def rollup(conn, seeds, labels, now=None):
     fresh_eoas = {(r["chain"], r["address"]) for r in conn.execute(
         "SELECT s.chain,s.address FROM subject_info s JOIN codes k ON k.chain=s.chain AND k.address=s.address "
         "WHERE s.nonce <= ? AND k.size = 0", (ONESHOT_MAX_NONCE,))}
+    dsdata = depsweep.Data(conn, labels)
     rows = []
     for (chain, addr), p in per.items():
         if is_legit_subject(chain, addr, labels, dep, sels, allow):
@@ -543,6 +545,12 @@ def rollup(conn, seeds, labels, now=None):
                 continue                   # every pull was a trade / settled order: a market maker, not a suspect at all
             lb |= p["trade_types"] | {cap}
             tier = "T3"                    # mostly trades, a few pulls left unexplained: a lead only
+        ds = depsweep.verdict(chain, addr, lb, victims, dsdata) if tier in ("T1", "T2") else None
+        if ds:
+            if ds[1]:
+                continue                   # every pull swept a fresh deposit address of the operator's own service
+            lb |= ds[0] | {depsweep.CAP}
+            tier = "T3"                    # owner-gated puller sweeping deposit addresses: a lead only
         if (chain, addr) in settle_funded:
             lb.add(tradeguard.SETTLE_FUNDED)
         if not tier:

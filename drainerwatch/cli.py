@@ -121,6 +121,9 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
         from . import fpguard
         fpguard.lookup_history(conn, es, rows)          # funders / deposit-address history of the largest pulls
         tick("fp history")
+        from . import depsweep
+        depsweep.lookup(conn, rows, labels)             # deposit-sweeper signals of owner-gated TRON pullers
+        tick("depsweep history")
         fpguard.lookup_arkham(conn, rows)               # Arkham Intel entities (only with ARKHAM_API_KEY)
         tick("arkham")
         rows = rollup.rollup(conn, sd, labels)

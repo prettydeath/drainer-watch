@@ -105,7 +105,11 @@ ARKHAM_SCHEMA = ("CREATE TABLE IF NOT EXISTS arkham_cache(chain TEXT NOT NULL, a
 SCHEMA = ("CREATE TABLE IF NOT EXISTS addr_history(chain TEXT NOT NULL, address TEXT NOT NULL, funders TEXT, "
           "out_n INTEGER, out_sinks INTEGER, in_n INTEGER, checked_at INTEGER, in_senders INTEGER, out_usd REAL, "
           "created_at INTEGER, contract_name TEXT, PRIMARY KEY(chain, address))")
-HISTORY_COLS = (("in_senders", "INTEGER"), ("out_usd", "REAL"), ("created_at", "INTEGER"), ("contract_name", "TEXT"))
+HISTORY_COLS = (("in_senders", "INTEGER"), ("out_usd", "REAL"), ("created_at", "INTEGER"), ("contract_name", "TEXT"),
+                ("in_from", "TEXT"), ("out_to", "TEXT"))   # stablecoin counterparties (TRON; depsweep.py)
+# TRON stablecoins whose transfers give in_from / out_to (TronGrid trc20 also lists counterfeit "USDT" airdrops)
+TRON_STABLE_TOKENS = {"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8"}
+COUNTERPARTIES_MAX = 20
 
 
 def ensure_schema(conn):
@@ -363,13 +367,21 @@ class TronGrid:
                         funders.append(f)
             except (KeyError, IndexError, TypeError, ValueError):
                 continue
-        rows = []
+        rows, ins, outs = [], [], []
         for x in t20 or []:
             ti = x.get("token_info") or {}
             rows.append((x.get("from"), x.get("to"), _stable_usd(ti.get("symbol"), x.get("value"), ti.get("decimals"))))
             if x.get("block_timestamp") and (first is None or x["block_timestamp"] < first):
                 first = x["block_timestamp"]
-        return _summary(a, funders[:5], rows, first // 1000 if first else None)
+            if ti.get("address") in TRON_STABLE_TOKENS:      # real stablecoin legs only: counterparties for depsweep
+                if x.get("to") == a and x.get("from") and x["from"] not in ins:
+                    ins.append(x["from"])
+                elif x.get("from") == a and x.get("to") and x["to"] not in outs:
+                    outs.append(x["to"])
+        out = _summary(a, funders[:5], rows, first // 1000 if first else None)
+        if t20 is not None:
+            out.update(in_from=ins[:COUNTERPARTIES_MAX], out_to=outs[:COUNTERPARTIES_MAX])
+        return out
 
     def contract_name(self, a):
         """TRON contract name (/wallet/getcontract), None for accounts or failures."""
@@ -470,9 +482,11 @@ def lookup_history(conn, es, rows, tg=None, now=None, time_box=FP_TIME_BOX):
         if (ch, a) in recipients:                       # DEX pool check: verified / deployed contract name
             name = tg.contract_name(a) if ch == "tron" else (evm_contract_name(es, ch, a) if es is not None else None)
         conn.execute("INSERT OR REPLACE INTO addr_history(chain,address,funders,out_n,out_sinks,in_n,checked_at,in_senders,"
-                     "out_usd,created_at,contract_name) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                     "out_usd,created_at,contract_name,in_from,out_to) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (ch, a, json.dumps(h["funders"]), h["out_n"], h["out_sinks"], h["in_n"], now, h.get("in_senders"),
-                      h.get("out_usd"), h.get("created_at"), name))
+                      h.get("out_usd"), h.get("created_at"), name,
+                      None if h.get("in_from") is None else json.dumps(h["in_from"]),
+                      None if h.get("out_to") is None else json.dumps(h["out_to"])))
         n += 1
     conn.commit()
     return n
