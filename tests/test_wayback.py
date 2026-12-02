@@ -387,7 +387,7 @@ def test_index_extra_columns(tmp_path):
     conn = db()
     conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen) VALUES('live.example',1,?,?),('ours.example',?,?,?),('dead.example',2,?,?)",
                  (NOW, NOW, domains.PIVOT_BIT, NOW, NOW, NOW, NOW))
-    conn.execute("INSERT INTO domain_dns VALUES('live.example',?,1,'ok',NULL),('dead.example',?,1,'nxdomain',NULL),('ours.example',?,1,'ok',NULL)", (NOW, NOW, NOW))
+    conn.execute("INSERT INTO domain_dns(domain,resolved_at,tries,status,cname) VALUES('live.example',?,1,'ok',NULL),('dead.example',?,1,'nxdomain',NULL),('ours.example',?,1,'ok',NULL)", (NOW, NOW, NOW))
     for d, ip, t in (("live.example", "198.51.100.7", NOW), ("live.example", "2001:db8::1", NOW), ("live.example", "198.51.100.9", NOW - 99),
                      ("ours.example", "203.0.113.5", NOW)):
         conn.execute("INSERT INTO domain_ips VALUES(?,?,?,?)", (d, ip, t, t))

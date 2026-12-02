@@ -209,6 +209,10 @@ CREATE TABLE IF NOT EXISTS registrant_pending (  -- candidate in no list: must r
     domain TEXT PRIMARY KEY, grp TEXT NOT NULL, seed TEXT NOT NULL, size INTEGER NOT NULL, state TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
     checked_at INTEGER
 ) WITHOUT ROWID;
+-- RDAP (rdap.py): registrar / registry status of a domain; status ok|notfound|error; statuses = JSON list of the RDAP status values
+CREATE TABLE IF NOT EXISTS domain_rdap (
+    domain TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, status TEXT NOT NULL, statuses TEXT, registered INTEGER, tries INTEGER NOT NULL DEFAULT 1
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS alerted (chain TEXT NOT NULL, address TEXT NOT NULL, tier TEXT, sent_at INTEGER,
     PRIMARY KEY (chain, address));
 """
@@ -235,6 +239,11 @@ def connect(path=None):
                 "ALTER TABLE kit_hashes ADD COLUMN first_seen INTEGER",    # oldest / newest urlscan scan time seen with the file
                 "ALTER TABLE kit_hashes ADD COLUMN last_seen INTEGER",
                 "ALTER TABLE domain_projectids ADD COLUMN first_seen INTEGER",
+                "ALTER TABLE domain_dns ADD COLUMN nx_checks INTEGER",       # consecutive nxdomain / noanswer answers (NULL = not counted yet)
+                "ALTER TABLE domain_dns ADD COLUMN nx_since INTEGER",        # time of the first of them
+                "ALTER TABLE scan_harvest ADD COLUMN malicious INTEGER",     # urlscan verdicts.overall.malicious of the harvested scan (0|1)
+                "ALTER TABLE scan_harvest ADD COLUMN vscore INTEGER",        # urlscan verdicts.overall.score
+                "ALTER TABLE scan_harvest ADD COLUMN web3 INTEGER",          # the scan has requests to a wallet-connect host (0|1)
                 "ALTER TABLE domain_links ADD COLUMN src TEXT"):           # NULL = address on the urlscan page; 'chainabuse' = in a report
         try:
             conn.execute(ddl)

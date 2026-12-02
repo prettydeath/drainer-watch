@@ -144,3 +144,13 @@ def ioc_rows(conn):
     out += [dict(base, type="ip", value=r["ip"], name=r["campaign"], tags=r["role"] or "")
             for r in conn.execute("SELECT * FROM research_ips ORDER BY campaign,ip")]
     return out
+
+
+def confidences(conn, names):
+    """{domain: confirmed|likely} of the research seeds among the published rows."""
+    out = {}
+    for i in range(0, len(names), 400):
+        part = names[i:i + 400]
+        for r in conn.execute(f"SELECT domain,confidence FROM research_domains WHERE confidence IS NOT NULL AND domain IN ({','.join('?' * len(part))})", part):
+            out[r[0]] = r[1]
+    return out

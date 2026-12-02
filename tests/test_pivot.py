@@ -310,7 +310,7 @@ def test_delisted_domains_keep_their_rows_and_history(monkeypatch):
     gone = sorted({domains.normalize(x) for x in day1} - {domains.normalize(x) for x in day2} - {None})
     assert gone
     d = gone[0]
-    for t, q in (("domain_dns", "INSERT INTO domain_dns VALUES(?,1,1,'ok',NULL)"), ("domain_ips", "INSERT INTO domain_ips VALUES(?,'192.0.2.1',1,1)"),
+    for t, q in (("domain_dns", "INSERT INTO domain_dns(domain,resolved_at,tries,status,cname) VALUES(?,1,1,'ok',NULL)"), ("domain_ips", "INSERT INTO domain_ips VALUES(?,'192.0.2.1',1,1)"),
                  ("domain_scans", "INSERT INTO domain_scans(domain,checked_at,uuid) VALUES(?,1,'u')"),
                  ("domain_archive", "INSERT INTO domain_archive VALUES(?,1,1,'archived',NULL,'20270101000000','u',NULL)"),
                  ("domain_pivots", "INSERT INTO domain_pivots VALUES(?,'kit_hash','h','s','u',1)"),
@@ -457,7 +457,7 @@ def test_payload_order_fields_and_totals(monkeypatch):
     monkeypatch.setattr(pivot, "PIVOT_SEARCHES_PER_RUN", 3)
     net(monkeypatch, routes())
     run_pass(conn)
-    conn.execute("INSERT INTO domain_dns VALUES('listed-a.example',?,1,'ok',NULL),('fresh-one.example',?,1,'nxdomain',NULL)", (NOW, NOW))
+    conn.execute("INSERT INTO domain_dns(domain,resolved_at,tries,status,cname) VALUES('listed-a.example',?,1,'ok',NULL),('fresh-one.example',?,1,'nxdomain',NULL)", (NOW, NOW))
     add(conn, "ancient-ours.example", sources=domains.PIVOT_BIT, first=NOW - 30 * 86400)
     conn.commit()
     p = build_payload(conn, now=NOW)

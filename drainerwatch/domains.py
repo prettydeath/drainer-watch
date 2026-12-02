@@ -34,7 +34,7 @@ from .constants import (ASN_RECHECK_SEC, CHAINABUSE_TIME_BOX, OTX_TIME_BOX, THRE
                         DNS_TIME_BOX, DNS_WORKERS, DOH_URLS, DOMAIN_FEEDS, DOMAIN_FEED_MAX_BYTES, DOMAIN_FEED_REFRESH_SEC,
                         DOMAIN_FEED_MIN, DOMAIN_FEED_RETRY_SEC, DOMAIN_PDNS_SOURCE, DOMAIN_PIVOT_SOURCE, DOMAIN_REGISTRANT_SOURCE, DOMAIN_RESEARCH_SOURCE, DOMAIN_SIMILAR_SOURCE, DOMAINS_TIME_BOX, FEED_BITS, INTEL_SOURCES, MAX_CLUSTERS_PUBLISHED, MAX_DISCOVERED_PUBLISHED,
                         MAX_DOMAINS_PUBLISHED,
-                        PD_TIME_BOX, PIVOT_TIME_BOX, REGISTRANT_TIME_BOX, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES, URLSCAN_PACE_SEC, URLSCAN_PER_RUN,
+                        PD_TIME_BOX, PIVOT_TIME_BOX, RDAP_TIME_BOX, REGISTRANT_TIME_BOX, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES, URLSCAN_PACE_SEC, URLSCAN_PER_RUN,
                         URLSCAN_QUOTA_CACHE_SEC, URLSCAN_SEARCH_RESERVE, URLSCAN_TIME_BOX,
                         WAYBACK_TIME_BOX)
 from . import clnames, wayback
@@ -632,10 +632,17 @@ def pick_dns(conn, limit, now):
 
 
 def store_dns(conn, domain, now, res):
-    prev = conn.execute("SELECT tries FROM domain_dns WHERE domain=?", (domain,)).fetchone()
+    prev = conn.execute("SELECT tries,status,nx_checks,nx_since FROM domain_dns WHERE domain=?", (domain,)).fetchone()
     tries = ((prev[0] + 1) if prev else 1) if res["status"] == "error" else 1
-    conn.execute("INSERT OR REPLACE INTO domain_dns(domain,resolved_at,tries,status,cname) VALUES(?,?,?,?,?)",
-                 (domain, now, tries, res["status"], res["cname"]))
+    if res["status"] in ("nxdomain", "noanswer"):            # streak of failing answers: dead after DOMAIN_DEAD_MIN_CHECKS of them
+        streak = prev is not None and (prev[1] in ("nxdomain", "noanswer") or (prev[1] == "error" and prev[3] is not None))
+        nx_checks, nx_since = ((prev[2] or 1) + 1, prev[3] or now) if streak else (1, now)
+    elif res["status"] == "error" and prev is not None:       # unknown: the streak is kept
+        nx_checks, nx_since = prev[2], prev[3]
+    else:
+        nx_checks = nx_since = None
+    conn.execute("INSERT OR REPLACE INTO domain_dns(domain,resolved_at,tries,status,cname,nx_checks,nx_since) VALUES(?,?,?,?,?,?,?)",
+                 (domain, now, tries, res["status"], res["cname"], nx_checks, nx_since))
     for ip in res["ips"]:
         conn.execute("INSERT INTO domain_ips(domain,ip,first_seen,last_seen) VALUES(?,?,?,?) "
                      "ON CONFLICT(domain,ip) DO UPDATE SET last_seen=excluded.last_seen", (domain, ip, now, now))
@@ -800,6 +807,16 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         conn.rollback()
         log.warning("dns pass failed: %s", redact(e))
     try:
+        from . import rdap                          # lazy: rdap imports this module
+        box = min(RDAP_TIME_BOX, t_end - _clock())
+        if box > 3:
+            res = rdap.rdap_pass(conn, now, rdap._clock() + box)
+            if res["picked"] or res["stopped"]:
+                out["rdap"] = res
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        log.warning("rdap pass failed: %s", redact(e))
+    try:
         box = min(URLSCAN_TIME_BOX, t_end - _clock())
         if box > 3:
             out["urlscan"] = urlscan_pass(conn, now, _clock() + box, limit or URLSCAN_PER_RUN, env("URLSCAN_API_KEY"))
@@ -912,12 +929,16 @@ def payload(conn, contracts, now):
     # order: domains we discovered (kit pivot, in no feed) first, then feed domains; newest first in each. Discovered rows have
     # reserved room (MAX_DISCOVERED_PUBLISHED) and are never cut off by feed rows. No age limit on them: a discovered domain's
     # first_seen is its oldest urlscan scan, often days before we found it.
+    seen_ts = {}
     for r in conn.execute(q + " AND (d.sources & ?)=0 ORDER BY d.first_seen DESC, d.domain LIMIT ?",
                           (FEED_MASK, MAX_DISCOVERED_PUBLISHED)):
         rows.append(entry(r)[0])
+        seen_ts[r["domain"]] = r["first_seen"]
+    n_ours = len(rows)
     for r in conn.execute(q + " AND (d.sources & ?)!=0 ORDER BY d.first_seen DESC, d.domain LIMIT ?",
                           (FEED_MASK, max(0, MAX_DOMAINS_PUBLISHED - len(rows)))):
         rows.append(entry(r)[0])
+        seen_ts[r["domain"]] = r["first_seen"]
     dns = dns_payload(conn, rows, now)
     arch = wayback.archive_payload(conn, [e["domain"] for e in rows])
     piv, pids = pivot.row_fields(conn, [e["domain"] for e in rows])
@@ -929,6 +950,15 @@ def payload(conn, contracts, now):
     names_ = [e["domain"] for e in rows]
     camp = {**brandwatch.row_info(conn, names_), **research.row_info(conn, names_)}      # a research campaign wins over a brand label
     camp_names = {**brandwatch.labels(), **research.campaign_labels()}
+    from . import corroboration, rdap
+    rd = rdap.row_info(conn, names_)
+    rconf = research.confidences(conn, names_)
+    facts = corroboration.facts(conn, names_)
+    nxm = {}
+    for i in range(0, len(names_), 400):
+        part = names_[i:i + 400]
+        for r in conn.execute(f"SELECT domain,nx_checks,nx_since FROM domain_dns WHERE domain IN ({','.join('?' * len(part))})", part):
+            nxm[r[0]] = (r[1], r[2])
     for e in rows:
         e["dns"] = dns.get(e["domain"])
         e["alive"] = bool(e["dns"] and e["dns"]["status"] == "ok")
@@ -948,6 +978,23 @@ def payload(conn, contracts, now):
         if camp.get(e["domain"]) in camp_names:
             e["campaign"] = camp[e["domain"]]
             e["campaign_label"] = camp_names[e["campaign"]]
+        x = rd.get(e["domain"])
+        if x and x["status"] == "ok":
+            if x["registered"]:
+                e["registered"] = iso(x["registered"])[:10]
+            if x["statuses"]:
+                e["registrar_status"] = x["statuses"][:8]
+        corroboration.assess(e, facts[e["domain"]], bool(x and x["status"] == "ok" and rdap.is_hold(x["statuses"])), now,
+                             seen_ts.get(e["domain"]), nxm.get(e["domain"], (None, None)), rconf.get(e["domain"]))
+    blocks = []
+    for part in (rows[:n_ours], rows[n_ours:]):                  # order inside each block: score first, then newest (stable sorts)
+        part.sort(key=lambda e: e["domain"])
+        part.sort(key=lambda e: e["first_seen"], reverse=True)
+        part.sort(key=lambda e: -e["score"])
+        blocks += part
+    rows[:] = blocks
+    total["states"] = {k: sum(1 for e in rows if e["state"] == k) for k in ("alive", "dead", "suspended")}
+    total["rdap_checked"] = one("SELECT COUNT(*) FROM domain_rdap WHERE status='ok'")
     total["resolved"] = sum(1 for e in rows if e["dns"] and e["dns"]["status"] == "ok")
     total["alive"] = one("SELECT COUNT(*) FROM domains d JOIN domain_dns n ON n.domain=d.domain AND n.status='ok' WHERE d.listed=1")
     total["discovered"] = one("SELECT COUNT(*) FROM domains WHERE listed=1 AND (sources & ?)=0", FEED_MASK)

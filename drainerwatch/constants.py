@@ -801,3 +801,28 @@ REGISTRANT_MAX_GROUP = 50          # a larger group is a registrar / privacy-pro
 REGISTRANT_SALT = "drainer-watch/registrant/v1"
 REGISTRANT_RESOLVE_PER_RUN = 20    # candidates in no list must resolve now (DoH)
 REGISTRANT_MAX_TRIES = 3
+
+# ---- RDAP (rdap.py): registrar / registry status of published, found-by-us and research domains ----
+RDAP_URL = "https://rdap.org/domain/"     # redirector: answers 302 to the registry's own RDAP server
+RDAP_TIME_BOX = 25                 # seconds per run
+RDAP_PER_RUN = 20                  # domains per run
+RDAP_RECHECK_SEC = 7 * 24 * 3600   # a domain is asked again after a week
+RDAP_ERROR_RETRY_SEC = 24 * 3600   # after a failed / rate-limited lookup
+RDAP_PACE_SEC = 1.0                # pause between lookups
+RDAP_MAX_BYTES = 262144
+RDAP_MAX_TRIES = 3                 # failed lookups in a row before the domain is left to the weekly cadence
+# RDAP `status` values (lower-case, letters only) that mean the registrar / registry took the domain out of the DNS
+RDAP_HOLD = frozenset({"clienthold", "serverhold"})
+# state of a published domain (domains.row_state): suspended = RDAP hold; dead = latest DNS answer nxdomain / noanswer on
+# DOMAIN_DEAD_MIN_CHECKS consecutive checks or for more than DOMAIN_DEAD_AFTER_SEC since first_seen; alive = everything else
+DOMAIN_DEAD_MIN_CHECKS = 2
+DOMAIN_DEAD_AFTER_SEC = 7 * 24 * 3600
+# corroboration score of a published row (domains.corroboration): the order inside the found-by-us block and inside the feed block
+# is (score desc, newest first_seen). Own evidence = qualified kit file, brand favicon / title, projectId shared with another
+# domain, urlscan malicious verdict, listed by another source (a second one for a feed domain), research `confirmed`.
+SCORE_ALIVE_EVIDENCED = 3
+SCORE_ALIVE = 2
+SCORE_SUSPENDED = 1                # kept: a registrar hold is itself confirmation
+SCORE_DEAD = 0
+# hosts whose requests on a scanned page mean a web3 / wallet-connect flow (second signal of a brand lookalike)
+WEB3_HOSTS = ("walletconnect.com", "walletconnect.org", "walletconnect.network", "reown.com", "web3modal.org", "web3modal.com")

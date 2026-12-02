@@ -53,7 +53,7 @@ describe('intel sources on the Domains tab', () => {
     const sec = await open()
     const p = sec.querySelector('[data-domain-row="pdns-found.example"]') as HTMLElement
     expect(p.textContent).toContain('same server as changenow-exch[.]example (OTX passive DNS)')
-    expect(p.textContent).toContain('found by us')
+    expect(p.textContent).toContain('parsing')
     const r = sec.querySelector('[data-domain-row="reported.example"]') as HTMLElement
     expect(r.textContent).toContain('OTX, Chainabuse')
     expect(sec.querySelector('[data-domain-row="threatfox-only.example"]')!.textContent).toContain('ThreatFox')

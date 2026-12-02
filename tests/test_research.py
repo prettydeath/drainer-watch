@@ -105,7 +105,7 @@ def test_priority_in_urlscan_harvest_and_wayback(seeds):
     old = NOW - 200 * DAY
     for d, src, first in (("feed-new.example", 1, NOW - 60), ("pivot-new.example", domains.PIVOT_BIT, NOW - 30)):
         conn.execute("INSERT INTO domains(domain,sources,first_seen,last_seen,listed) VALUES(?,?,?,?,1)", (d, src, first, NOW))
-        conn.execute("INSERT INTO domain_dns VALUES(?,?,1,'ok',NULL)", (d, NOW))
+        conn.execute("INSERT INTO domain_dns(domain,resolved_at,tries,status,cname) VALUES(?,?,1,'ok',NULL)", (d, NOW))
     research.sync(conn, NOW)                                                        # research domains: old first_seen, no DNS at all
     conn.execute("UPDATE domains SET first_seen=? WHERE domain='lure-one.example'", (old,))
     conn.commit()
@@ -120,7 +120,7 @@ def test_priority_in_urlscan_harvest_and_wayback(seeds):
         conn.execute("INSERT OR REPLACE INTO domain_scans(domain,checked_at,tries,uuid,scanned_at) VALUES(?,?,0,?,?)", (d, NOW, f"{i:08x}-0000-4000-8000-{i:012x}", NOW))
     assert [r["domain"] for r in pivot.pick_harvest(conn, 5, NOW)][0] == "lure-two.example"
     # Wayback: alive research domains first
-    conn.execute("INSERT INTO domain_dns VALUES('lure-two.example',?,1,'ok',NULL)", (NOW,))
+    conn.execute("INSERT INTO domain_dns(domain,resolved_at,tries,status,cname) VALUES('lure-two.example',?,1,'ok',NULL)", (NOW,))
     conn.execute("INSERT OR REPLACE INTO domain_scans(domain,checked_at,tries,uuid,scanned_at) VALUES('pivot-new.example',?,1,'u',?)", (NOW, NOW))
     names = [r["domain"] for r in wayback.candidates(conn, NOW)]
     assert names.index("lure-two.example") < names.index("pivot-new.example")

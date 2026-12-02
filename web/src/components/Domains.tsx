@@ -76,8 +76,19 @@ export function PivotNote({ r }: { r: DomainRow }) {
           {how ? <span className="dom-pivot-how">{how}</span> : null}
         </span>
       ) : null}
-      {r.campaign_label ? <span className="sub dom-campaign" data-campaign={r.campaign} title={r.campaign}>{clusterText('', r.campaign_label)}</span> : null}
+      {r.campaign_label ? <span className="sub dom-campaign" data-campaign={r.campaign} data-confidence={r.confidence} title={r.confidence ? t('dm.confTitle', { c: r.confidence }) : r.campaign}>{clusterText('', r.campaign_label)}{r.confidence === 'likely' ? ` (${t('dm.confLikely')})` : ''}</span> : null}
     </>
+  )
+}
+
+/** RDAP hold: the registrar / registry pulled the domain. Good evidence it was abusive, so the row is not dimmed. Also the registration date. */
+export function SuspendedBadge({ r }: { r: DomainRow }) {
+  if (r.state !== 'suspended' && !r.registered) return null
+  return (
+    <span className="sub dom-reg">
+      {r.state === 'suspended' ? <span className="badge-susp" data-state="suspended" title={t('dm.suspendedTitle', { s: (r.registrar_status || []).join(', ') || '-' })}>{t('dm.suspended')}</span> : null}
+      {r.registered ? <span className="dom-regdate" data-registered={r.registered}>{t('dm.registered', { d: r.registered })}</span> : null}
+    </span>
   )
 }
 
@@ -434,6 +445,7 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
             ['dm.st7', dt.new_7d, 'data-dom-7d'],
             ...(dt.discovered != null ? [['dm.stFound', dt.discovered, 'data-dom-found']] : []),
             ...(dt.alive != null ? [['dm.stAlive', dt.alive, 'data-dom-alive']] : []),
+            ...(dt.states?.suspended ? [['dm.stSuspended', dt.states.suspended, 'data-dom-suspended']] : []),
             ...(dt.archived != null ? [['dm.stArchived', dt.archived, 'data-dom-archived']] : []),
             ...(dt.archive_blocked ? [['dm.stBlocked', dt.archive_blocked, 'data-dom-blocked']] : []),
             ['dm.stLinked', dt.linked, 'data-dom-linked'],
@@ -464,8 +476,8 @@ export function DrainerDomains({ model, onOpen, initialQuery = '' }: { model: Mo
                 {shown.slice(0, n).map(r => {
                   const u = r.urlscan
                   return (
-                    <tr key={r.domain} data-domain-row={r.domain} className={r.alive === false ? 'dom-dead' : undefined} title={r.alive === false ? t('dm.deadTitle') : undefined}>
-                      <td className="who" data-l={t('dm.thDomain')}><DomainName domain={r.domain} />{u?.title ? <span className="sub" title={u.title}>{u.title.length > 60 ? u.title.slice(0, 59) + '…' : u.title}</span> : null}<PivotNote r={r} />
+                    <tr key={r.domain} data-domain-row={r.domain} className={r.state === 'suspended' ? 'dom-susp' : r.alive === false ? 'dom-dead' : undefined} title={r.state !== 'suspended' && r.alive === false ? t('dm.deadTitle') : undefined}>
+                      <td className="who" data-l={t('dm.thDomain')}><DomainName domain={r.domain} /><SuspendedBadge r={r} />{u?.title ? <span className="sub" title={u.title}>{u.title.length > 60 ? u.title.slice(0, 59) + '…' : u.title}</span> : null}<PivotNote r={r} />
                         {r.cluster ? <button type="button" className="linkbtn small dom-cl" title={r.cluster} onClick={() => showCluster(r.cluster!)} aria-label={t('dm.clShow', { id: clusterText(r.cluster, r.cluster_label) })}>{t('dm.inCluster', { id: clusterText(r.cluster, r.cluster_label) })}</button> : null}<IdChips r={r} /><AlsoLine r={r} model={model} onOpen={onOpen} /></td>
                       <td data-l={t('dm.thFirst')}><span title={fmtStamp(r.first_seen)}>{ago(r.first_seen, model.now)}</span><span className="sub">{fmtDay(r.first_seen)}</span></td>
                       <td data-l={t('dm.thListed')}>{r.sources.map(sourceLabel).join(', ')}</td>

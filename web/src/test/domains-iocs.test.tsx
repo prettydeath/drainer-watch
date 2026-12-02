@@ -98,7 +98,7 @@ describe('Domains tab: kit files and projectIds', () => {
     expect(r.textContent).not.toContain(SHA)                                   // shown shortened
     expect(r.textContent).toContain('/assets/index-')
     expect(r.textContent).toContain('50 KB')
-    expect(r.textContent).toContain('147 · 141 listed · 6 found by us · 4 alive')
+    expect(r.textContent).toContain('147 · 141 listed · 6 parsing · 4 alive')
     expect(r.textContent).toContain('api[.]drain-backend[.]example')
     expect(r.textContent).not.toContain('api.drain-backend.example')
     expect(box.querySelector('a')).toBeNull()
@@ -121,7 +121,7 @@ describe('Domains tab: kit files and projectIds', () => {
     const r = box.querySelector(`[data-pid-row="${PID}"]`) as HTMLElement
     expect(r.textContent).toContain(PID)
     expect(r.textContent).toContain('request URL, kit file')
-    expect(r.textContent).toContain('2 · 1 listed · 1 found by us · 1 alive')
+    expect(r.textContent).toContain('2 · 1 listed · 1 parsing · 1 alive')
     cleanup()
     const sec2 = await open({ project_ids: [] })
     expect(sec2.querySelector('[data-pid-empty]')!.textContent).toBe('No projectId seen yet: most current kits fake the WalletConnect window.')
@@ -180,7 +180,7 @@ describe('Domains tab: kit files and projectIds', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Українська' }))
     await waitFor(() => expect(sec.querySelector('[data-dom-kits]')!.textContent).toContain('Файли наборів'))
     const kits = sec.querySelector('[data-dom-kits]') as HTMLElement
-    expect(kits.textContent).toContain('147 · у списках 141 · знайдено нами 6 · живих 4')
+    expect(kits.textContent).toContain('147 · у списках 141 · парсинг 6 · живих 4')
     expect(kits.textContent).toContain('Звертається до')
     expect(within(kits).getAllByRole('button', { name: 'Скопіювати хеш ' + SHA }).length).toBe(1)
     expect(sec.querySelector('[data-dom-pids]')!.textContent).toContain('projectId WalletConnect')

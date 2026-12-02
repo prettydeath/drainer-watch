@@ -458,6 +458,9 @@ html[lang="uk"] .wl-drainers th { white-space: normal; }
 #domains .ledger.rank td.who { max-width: 340px; }   /* the pivot line wraps instead of widening the table */
 .badge-ours { display: inline-block; border: 1px solid var(--foreground); border-radius: 999px; padding: 0 7px; font-size: 12px; line-height: 1.5; color: var(--foreground); white-space: nowrap; cursor: help; }
 .dom-pivot-how { min-width: 0; }
+.dom-reg { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.ledger.rank .dom-reg { display: flex; }   /* over `.ledger.rank .sub { display: block }` */
+.badge-susp { display: inline-block; border: 1px solid var(--destructive, var(--foreground)); border-radius: 999px; padding: 0 7px; font-size: 12px; line-height: 1.5; color: var(--destructive, var(--foreground)); white-space: nowrap; cursor: help; }
 .dom-cl { display: block; text-align: left; padding: 1px 0; }
 /* dimmed but readable: dead rows use the muted text colour (the same contrast as every .sub line) instead of opacity,
    which took small grey text below 4.5:1 in the light theme */

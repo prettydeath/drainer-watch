@@ -231,6 +231,14 @@ export interface DomainRow {
   kit_hashes?: string[]
   /** other intel sources that list it (absent when none) */
   also?: AlsoEntry[]
+  /** suspended = registrar / registry hold (RDAP); dead = DNS nxdomain / noanswer for 2+ checks or a week; alive = the rest (absent in older data.json) */
+  state?: 'alive' | 'dead' | 'suspended'
+  /** RDAP registration date (YYYY-MM-DD) and status values, when looked up */
+  registered?: string; registrar_status?: string[]; registrar_hold?: boolean
+  /** confirmed | likely: research seeds (from our notes) and brand lookalikes (favicon / title only = likely until a second signal) */
+  confidence?: 'confirmed' | 'likely'
+  /** own evidence behind the order of the list (kit, brand, project_id, urlscan_malicious, listed, research) and the order score 0..3 */
+  evidence?: string[]; score?: number
 }
 /** PhishDestroy facts of a domain found by us (/v1/intel + /v1/check): all optional */
 export interface PdFacts {
@@ -280,6 +288,9 @@ export interface DomainsTotal {
   discovered?: number
   /** listed domains whose latest DNS answer is ok */
   alive?: number
+  /** state counts of the published rows, and domains with an RDAP answer */
+  states?: { alive: number; dead: number; suspended: number }
+  rdap_checked?: number
   /** domains whose site refused the Wayback Machine */
   archive_blocked?: number
   clusters?: DomainCluster[]

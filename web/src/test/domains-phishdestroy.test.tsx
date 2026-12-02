@@ -46,7 +46,7 @@ describe('PhishDestroy on the Domains tab', () => {
     expect(sec.querySelector('[data-domain-row="listed-pd.example"]')!.textContent).toContain('PhishDestroy, PhishDestroy (crypto list)')
     const o = sec.querySelector('[data-domain-row="same-owner.example"]') as HTMLElement
     expect(o.textContent).toContain('same registrant as seed-one[.]example (5 domains)')
-    expect(o.textContent).toContain('found by us')
+    expect(o.textContent).toContain('parsing')
     const a = sec.querySelector('[data-domain-row="same-actor.example"]') as HTMLElement
     expect(a.textContent).toContain('same actor as seed-one[.]example (PhishDestroy: favicon + kit)')
     expect(a.querySelector('[data-also="phishdestroy"]')!.textContent).toContain('target: AMLBot · kit: kit-x · VirusTotal: 7/90 · registered 2026-11-20 · on its community list')

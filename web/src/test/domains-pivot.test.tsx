@@ -90,9 +90,9 @@ describe('Domains tab with the kit pivot', () => {
     const sec = await open()
     expect(sec.querySelector('[data-dom-found]')!.textContent).toBe('2')
     expect(sec.querySelector('[data-dom-alive]')!.textContent).toBe('2')
-    expect(sec.querySelector('.dom-stats')!.textContent).toContain('found by us')
+    expect(sec.querySelector('.dom-stats')!.textContent).toContain('parsing')
     const r0 = sec.querySelector('[data-domain-row="ours-alive.example"]') as HTMLElement
-    expect(r0.textContent).toContain('found by us')
+    expect(r0.textContent).toContain('parsing')
     expect(r0.textContent).toContain('same kit file as seed-kit[.]example')
     expect(r0.querySelector('a')).toBeNull()                                 // no link to a domain anywhere
     const r1 = sec.querySelector('[data-domain-row="ours-dead.example"]') as HTMLElement
@@ -103,7 +103,7 @@ describe('Domains tab with the kit pivot', () => {
     expect(seed.textContent).not.toContain('same kit file as seed-kit')      // its own row: no "same as itself"
     expect(seed.textContent).toContain('same kit file as listed phishing pages')
     expect(seed.querySelector('.badge-ours')).toBeNull()                     // in a blocklist: not "found by us"
-    const ours = screen.getByRole('button', { name: 'Found by us (2)' })
+    const ours = screen.getByRole('button', { name: 'Parsing (2)' })
     const alive = screen.getByRole('button', { name: 'Alive only (2)' })
     fireEvent.click(ours)
     expect(rows()).toEqual(['ours-alive.example', 'ours-dead.example'])
@@ -118,7 +118,7 @@ describe('Domains tab with the kit pivot', () => {
     const sec = await open()
     const cl = sec.querySelector('[data-dom-clusters]') as HTMLElement
     expect(cl.textContent).toContain('Clusters')
-    expect(cl.textContent).toContain('3 · 1 listed · 2 found by us')
+    expect(cl.textContent).toContain('3 · 1 listed · 2 parsing')
     expect(cl.textContent).toContain(PID)
     expect(cl.textContent).toContain('ours-alive[.]example, ours-dead[.]example, seed-kit[.]example')
     expect(cl.querySelector('a')).toBeNull()
@@ -138,7 +138,7 @@ describe('Domains tab with the kit pivot', () => {
     expect(hit.textContent).toContain('AS64500')
     expect(hit.textContent).toContain('archived')
     expect(hit.textContent).toContain(KIT)
-    expect(hit.textContent).toContain('found by us')
+    expect(hit.textContent).toContain('parsing')
     const other = res.querySelector('[data-index-row="z64500z.example"]') as HTMLElement
     expect(other.textContent).toContain('site blocked the archive')
     expect(other.className).toContain('dom-dead')
@@ -150,8 +150,8 @@ describe('Domains tab with the kit pivot', () => {
   it('speaks Ukrainian', async () => {
     const sec = await open()
     fireEvent.click(screen.getByRole('button', { name: 'Українська' }))
-    await waitFor(() => expect(sec.querySelector('.dom-stats')!.textContent).toContain('знайдено нами'))
-    expect(screen.getByRole('button', { name: 'Знайдено нами (2)' })).toBeTruthy()
+    await waitFor(() => expect(sec.querySelector('.dom-stats')!.textContent).toContain('парсинг'))
+    expect(screen.getByRole('button', { name: 'Парсинг (2)' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Лише живі (2)' })).toBeTruthy()
     expect(sec.textContent).toContain('Угруповання')
     expect(sec.textContent).toContain('сайт не пустив архів')

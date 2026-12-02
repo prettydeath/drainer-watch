@@ -30,7 +30,7 @@ from .constants import (PIVOT_BODIES_PER_RUN, PIVOT_BODY_MAX_BYTES, PIVOT_CDN_HO
                         PIVOT_MAX_APEX_AGE_DAYS, PIVOT_MAX_NEW_PER_HASH, PIVOT_MAX_TOTAL, PIVOT_MIN_LISTED, PIVOT_MIN_LISTED_SHARE,
                         PIVOT_MIN_SIZE, PIVOT_RESEARCH_SEC, PIVOT_RESEARCH_SIZE, PIVOT_RESULT_MAX_BYTES, PIVOT_RETRIEVE_DAY_RESERVE,
                         PIVOT_SEARCH_DAY_RESERVE, PIVOT_SEARCH_MAX_BYTES, PIVOT_SEARCH_SIZE, PIVOT_SEARCHES_PER_DAY,
-                        PIVOT_SEARCHES_PER_RUN, PIVOT_SINGLE_RETRY_SEC, SHARED_HOSTS)
+                        PIVOT_SEARCHES_PER_RUN, PIVOT_SINGLE_RETRY_SEC, SHARED_HOSTS, WEB3_HOSTS)
 from .db import meta_get, meta_set
 from .util import iso, redact as _redact
 
@@ -127,6 +127,30 @@ def contacted_hosts(res, domain):
     return sorted(h[:253] for h in out if _third_party(h, page_dom))
 
 
+def verdict(res):
+    """(malicious 0|1, score int|None, web3 0|1) of a result JSON: urlscan's overall verdict and whether the page requested a
+    wallet-connect host. Costs nothing: the result is read anyway."""
+    ov = ((res.get("verdicts") or {}).get("overall") or {}) if isinstance(res.get("verdicts"), dict) else {}
+    sc = ov.get("score")
+    hosts = set(contacted_hosts_all(res))
+    web3 = any(h == w or h.endswith("." + w) for h in hosts for w in WEB3_HOSTS)
+    return int(bool(ov.get("malicious"))), (sc if isinstance(sc, int) and not isinstance(sc, bool) else None), int(web3)
+
+
+def contacted_hosts_all(res):
+    """Every host a scan requested (request URLs + urlscan's domain list), library hosts included."""
+    data = res.get("data") if isinstance(res.get("data"), dict) else {}
+    out = set()
+    for q in data.get("requests") or []:
+        if isinstance(q, dict):
+            url = str(((q.get("request") or {}).get("request") or {}).get("url") or "")
+            if url.startswith(("http://", "https://", "ws://", "wss://")):
+                out.add((urlparse(url).hostname or "").lower())
+    lists = res.get("lists") if isinstance(res.get("lists"), dict) else {}
+    out.update(str(x).lower() for x in (lists.get("domains") or []) if isinstance(x, str))
+    return sorted(h for h in out if h)
+
+
 def _add_hosts(conn, uuid, domain, hosts, hashes, ts):
     """scan_hosts rows for one scan; each host new for the scan adds one page to kit_hosts of every kit file of that scan."""
     for host in hosts:
@@ -168,8 +192,9 @@ def store_harvest(conn, uuid, domain, now, status, tries, res=None):
         _add_hosts(conn, uuid, domain, contacted_hosts(res, domain), sorted(kits), ts or now)
         nres = len(rows)
         npid = dm.store_project_ids(conn, domain, pids, "url", now)
-    conn.execute("INSERT OR REPLACE INTO scan_harvest(uuid,domain,harvested_at,tries,status,resources,scanned_at) VALUES(?,?,?,?,?,?,?)",
-                 (uuid, domain, now, tries, status, nres if res is not None else None, ts))
+    mal, vsc, web3 = verdict(res) if res is not None else (None, None, None)
+    conn.execute("INSERT OR REPLACE INTO scan_harvest(uuid,domain,harvested_at,tries,status,resources,scanned_at,malicious,vscore,web3) "
+                 "VALUES(?,?,?,?,?,?,?,?,?,?)", (uuid, domain, now, tries, status, nres if res is not None else None, ts, mal, vsc, web3))
     return nres, npid
 
 

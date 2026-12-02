@@ -105,7 +105,7 @@ def test_harvest_stores_path_scan_time_and_hosts(monkeypatch):
 # ---------- payload ----------
 def test_payload_kit_files_project_ids_and_row_hashes(monkeypatch):
     conn = run_full(monkeypatch)
-    conn.execute("INSERT INTO domain_dns VALUES('fresh-one.example',?,1,'ok',NULL)", (NOW,))
+    conn.execute("INSERT INTO domain_dns(domain,resolved_at,tries,status,cname) VALUES('fresh-one.example',?,1,'ok',NULL)", (NOW,))
     conn.commit()
     p = build_payload(conn, now=NOW)
     t = p["domains_total"]
