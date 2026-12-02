@@ -369,13 +369,6 @@
    "first_seen": null
   },
   {
-   "domain": "amlresearch.net",
-   "campaign": "explorerbit_aml",
-   "role": "lure",
-   "confidence": "likely",
-   "first_seen": null
-  },
-  {
    "domain": "amlscanservice.com",
    "campaign": "explorerbit_aml",
    "role": "lure",
