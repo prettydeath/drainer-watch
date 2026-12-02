@@ -561,3 +561,37 @@ def test_payload_caps_ips_and_never_resolved_is_null():
     by = {d["domain"]: d for d in build_payload(conn, now=NOW)["domains"]}
     ips = by["a.example"]["dns"]["ips"]
     assert len(ips) == 8 and [bool(i.get("past")) for i in ips[:3]] == [False, False, True] and by["b.example"]["dns"] is None
+
+
+def test_run_keeps_a_minimum_slice_for_every_later_pass(monkeypatch):
+    """A squeezed box (64 s, as in the 2026-12-02 CI run) used to be eaten by the first passes: pivot ... wayback never ran."""
+    from drainerwatch import (brandwatch, intel_chainabuse, intel_otx, intel_phishdestroy, intel_registrant, intel_threatfox, pivot, rdap,
+                              research, urlscan_submit, wayback)
+    now, got = [1000.0], {}
+    clk = lambda: now[0]                                                                         # noqa: E731
+    for m in (domains, rdap, wayback):
+        monkeypatch.setattr(m, "_clock", clk)
+
+    def greedy(name):                           # every pass wants all the time it is offered
+        def f(conn, nw, deadline, *a, **k):
+            got[name] = deadline - now[0]
+            now[0] = deadline
+            return {}
+        return f
+    monkeypatch.setattr(domains, "refresh_feeds", lambda *a, **k: {})
+    monkeypatch.setattr(research, "sync", lambda *a, **k: {})
+    for mod, fn, name in ((intel_phishdestroy, "phishdestroy_pass", "phishdestroy"), (domains, "dns_pass", "dns"), (rdap, "rdap_pass", "rdap"),
+                          (domains, "urlscan_pass", "urlscan"), (urlscan_submit, "submit_pass", "urlscan_submit"), (pivot, "pivot_pass", "pivot"),
+                          (brandwatch, "brand_pass", "brand"), (intel_otx, "otx_pass", "otx"), (intel_threatfox, "threatfox_pass", "threatfox"),
+                          (intel_chainabuse, "chainabuse_pass", "chainabuse"), (intel_registrant, "registrant_pass", "registrant"),
+                          (wayback, "wayback_pass", "wayback")):
+        monkeypatch.setattr(mod, fn, greedy(name))
+    domains.run(db(), time_box=64)
+    assert set(got) == {"phishdestroy", "dns", "rdap", "urlscan", "urlscan_submit", "pivot", "brand", "otx", "threatfox", "chainabuse", "registrant",
+                        "wayback"}
+    assert all(v >= domains.DOMAIN_PASS_MIN_SLICE - 1e-9 for v in got.values()) and sum(got.values()) <= 64 + 1e-9
+    assert got["phishdestroy"] < 40 and got["wayback"] >= 4                                      # the first passes are trimmed, the last one runs
+    now[0] = 1000.0
+    got.clear()
+    domains.run(db(), time_box=500)                                                             # plenty of time: own boxes, nothing trimmed
+    assert got["phishdestroy"] == 40 and got["rdap"] == 25 and got["wayback"] == 55

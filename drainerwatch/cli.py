@@ -7,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import alerts, domains, enrich, exposure, famname, freeze, gaps, rollup, scan, seeds as seedmod
-from .constants import CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DNS_PER_RUN, DOMAINS_TIME_BOX, URLSCAN_PER_RUN, WA_LOCAL_DEFAULT
+from .constants import CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DEPSWEEP_BUDGET_SHARE, DNS_PER_RUN, DOMAINS_TIME_BOX, URLSCAN_PER_RUN, WA_LOCAL_DEFAULT
 from .db import connect
 from .prices import Prices
 from .render import WEB_DIST, render_all
@@ -122,7 +122,11 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
         fpguard.lookup_history(conn, es, rows)          # funders / deposit-address history of the largest pulls
         tick("fp history")
         from . import depsweep
-        depsweep.lookup(conn, rows, labels)             # deposit-sweeper signals of owner-gated TRON pullers
+        left = budget_sec - (time.monotonic() - t0)
+        trpc = rpcs.get("tron")
+        depsweep.lookup(conn, rows, labels,             # deposit-sweeper signals of owner-gated TRON pullers
+                        time_box=max(0, min(depsweep.TIME_BOX, DEPSWEEP_BUDGET_SHARE * left)),
+                        limited=lambda: bool(getattr(trpc, "fell_back", False)))
         tick("depsweep history")
         fpguard.lookup_arkham(conn, rows)               # Arkham Intel entities (only with ARKHAM_API_KEY)
         tick("arkham")

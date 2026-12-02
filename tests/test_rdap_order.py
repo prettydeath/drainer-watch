@@ -63,7 +63,7 @@ def test_parse_and_hold():
 def test_pass_stores_paces_and_never_raises(monkeypatch):
     conn = db()
     for d in ("a.example", "b.example", "c.example", "d.example", "e.example"):
-        add(conn, d, first=NOW - 100 * (ord(d[0]) - 96))                          # a newest
+        add(conn, d, first=NOW - 100 * (ord(d[0]) - 96), dns=None if d == "b.example" else "ok")          # a newest; b does not resolve
     seen = fake(monkeypatch, {"a.example": Resp(200, HOLD), "b.example": Resp(404, {}), "c.example": Resp(429),       # c: a registry's own limit
                               "d.example": RuntimeError("boom"), "e.example": Resp(429, url="https://rdap.org/domain/e.example")})
     st = rdap.rdap_pass(conn, NOW, rdap._clock() + 30)
@@ -77,6 +77,39 @@ def test_pass_stores_paces_and_never_raises(monkeypatch):
     assert set(rdap.pick(conn, 20, NOW + DAY + 100)) == {"c.example", "d.example", "e.example"}
     assert set(rdap.pick(conn, 20, NOW + 8 * DAY)) == {x + ".example" for x in "abcde"}
     assert len(rdap.pick(conn, 2, NOW + 8 * DAY)) == 2                          # per-run cap
+
+
+def test_apex_and_shared_platforms():
+    assert rdap.apex("api.amlbotpro.org") == ("amlbotpro.org", False)
+    assert rdap.apex("a.b.example.co.uk") == ("example.co.uk", False)
+    assert rdap.apex("ld-aml-skantron-click.pages.dev") == (None, True)       # PSL private suffix: the platform's record
+    assert rdap.apex("x.blogspot.com")[1] and rdap.apex("x.vercel.app")[1]
+    assert rdap.apex("org")[0] is None
+
+
+def test_pass_asks_the_apex_once_and_skips_shared_hosts(monkeypatch):
+    conn = db()
+    for d in ("api.apex-one.test", "www.apex-one.test", "apex-one.test", "kit-x.pages.dev", "kit-y.vercel.app", "plain.example"):
+        add(conn, d, first=NOW - 100 - len(d))
+    seen = fake(monkeypatch, {"apex-one.test": Resp(200, HOLD), "plain.example": Resp(200, {"status": ["active"]})})
+    st = rdap.rdap_pass(conn, NOW, rdap._clock() + 30, limit=3)
+    assert sorted(x.rsplit("/", 1)[1] for x in seen) == ["apex-one.test", "plain.example"]      # one request per apex, none for pages.dev
+    assert st["shared"] == 2 and st["ok"] == 4 and st["held"] == 3
+    info = rdap.row_info(conn, ["api.apex-one.test", "www.apex-one.test", "kit-x.pages.dev"])
+    assert info["api.apex-one.test"]["statuses"][0] == "client hold" and info["www.apex-one.test"]["registered"] == 1793527200
+    assert info["kit-x.pages.dev"]["status"] == "unsupported"
+
+
+def test_notfound_of_a_resolving_domain_is_an_error_not_a_state(monkeypatch):
+    conn = db()
+    add(conn, "live.example", dns="ok")
+    add(conn, "gone.example", dns="nxdomain", nx=(3, NOW - DAY))
+    fake(monkeypatch, {"live.example": Resp(404, {}), "gone.example": Resp(404, {})})
+    st = rdap.rdap_pass(conn, NOW, rdap._clock() + 30)
+    assert st["errors"] == 1 and st["notfound"] == 1
+    info = rdap.row_info(conn, ["live.example", "gone.example"])
+    assert info["live.example"]["status"] == "error" and info["gone.example"]["status"] == "notfound"
+    assert rdap.pick(conn, 20, NOW + DAY + 100) == ["live.example"]            # retried after a day
 
 
 def test_pass_time_box_and_no_candidates(monkeypatch):

@@ -331,19 +331,30 @@ class TronGrid:
         self.pool = key_pool("TRONGRID_API_KEYS")
         self.url = (env("TRONGRID_V1_URL") or TRONGRID).rstrip("/")
         self.calls, self.cap = 0, FP_MAX_CALLS if cap is None else cap
+        self.deadline = None            # time.monotonic() value after which no call is made (set by the caller)
+        self.limited = False            # two 429 / 5xx answers in a row (credit limit): the caller stops asking
+        self._fails = 0
 
     def get(self, path, params):
-        if self.calls >= self.cap:
+        if self.calls >= self.cap or self.limited:
+            return None
+        left = None if self.deadline is None else self.deadline - time.monotonic()
+        if left is not None and left < 2:
             return None
         self.calls += 1
         key = self.pool.next() if len(self.pool) else None
         try:
             r = http_json("GET", self.url + path, params=params, headers={"TRON-PRO-API-KEY": key} if key else {},
-                          interval=0.3 if key else 1.2, retries=3, timeout=30,
+                          interval=0.3 if key else 1.2, retries=3 if left is None or left > 20 else 1,
+                          timeout=30 if left is None else max(3, min(30, left)),
                           validate=lambda o: isinstance(o, dict) and "data" in o)
         except Exception as e:  # noqa: BLE001 - best effort
             log.debug("trongrid %s: %s", path, redact(e))
+            self._fails += 1
+            if self._fails >= 2 and "retries exhausted" in str(e):     # 429 / 5xx on every try, twice: credit limit
+                self.limited = True
             return None
+        self._fails = 0
         return r.get("data")
 
     def history(self, a):

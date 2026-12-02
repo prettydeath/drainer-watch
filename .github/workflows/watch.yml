@@ -71,7 +71,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests pycryptodome
+      - run: pip install requests pycryptodome publicsuffixlist
 
       - name: Scan
         env:
@@ -153,7 +153,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests pycryptodome
+      - run: pip install requests pycryptodome publicsuffixlist
 
       - name: Merge and finish
         env:

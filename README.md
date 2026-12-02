@@ -178,7 +178,7 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
 ## Run it yourself
 
 ```bash
-pip install requests pycryptodome
+pip install requests pycryptodome publicsuffixlist
 python -m drainerwatch run --chains eth,base,bsc,tron --max-blocks 30 --budget-sec 300
 python -m drainerwatch render            # data/*.sqlite -> site/data.json (+ site/index.html)
 cd web && npm ci && npm run dev          # dashboard; put a data.json in web/public

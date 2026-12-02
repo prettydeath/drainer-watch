@@ -65,7 +65,7 @@ KEEP_SPLIT = {"share_grid", "kept_share"}
 STRONG_EXEMPT = policy.STRONG - {"kit_pull"}
 MAX_CALLS = 120                # TronGrid calls per run (2 per address)
 VICTIMS_PER_SUBJECT = 20
-TIME_BOX = 60
+TIME_BOX = 15                  # hard time box of one lookup() run (finish step); cli.finish passes less when little budget is left
 
 
 class Data:
@@ -269,9 +269,11 @@ def candidates(conn, rows, labels=None):
     return [k for *_, k in sorted(out)]
 
 
-def lookup(conn, rows, labels=None, tg=None, now=None, max_calls=MAX_CALLS, time_box=TIME_BOX):
+def lookup(conn, rows, labels=None, tg=None, now=None, max_calls=MAX_CALLS, time_box=TIME_BOX, limited=None):
     """First TRX funders, creation time and stablecoin counterparties of the victims (and the contract) of guarded
-    subjects, cached in addr_history (re-checked after fpguard.FP_RECHECK_SEC). Returns the number looked up."""
+    subjects, cached in addr_history (re-checked after fpguard.FP_RECHECK_SEC). Returns the number looked up.
+    Hard time box (`time_box` seconds, also handed to the client as a deadline for its calls). `limited()` -> True when TronGrid
+    has no credits left (the scan fell back to publicnode): history through the fallback is slow and low value, so none is looked up."""
     now = now or now_ts()
     fpguard.ensure_schema(conn)
     fresh = {(r["chain"], r["address"]) for r in conn.execute(
@@ -283,10 +285,16 @@ def lookup(conn, rows, labels=None, tg=None, now=None, max_calls=MAX_CALLS, time
             "SELECT victim,SUM(usd) u FROM drains WHERE chain=? AND drainer=? GROUP BY victim ORDER BY u DESC LIMIT ?",
             (ch, addr, VICTIMS_PER_SUBJECT))]
         todo += [(ch, a) for a in vs + [addr] if a and (ch, a) not in fresh]
+    if time_box <= 0 or (limited and limited()):
+        return 0
     tg = tg or fpguard.TronGrid(cap=max_calls)
     t0, n = time.monotonic(), 0
+    try:
+        tg.deadline = t0 + time_box
+    except AttributeError:
+        pass
     for ch, a in dict.fromkeys(todo):
-        if time.monotonic() - t0 > time_box or tg.calls >= tg.cap:
+        if time.monotonic() - t0 > time_box or tg.calls >= tg.cap or getattr(tg, "limited", False) or (limited and limited()):
             break
         h = tg.history(a)
         if h is None:

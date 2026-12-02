@@ -205,6 +205,7 @@ CHAINABUSE_MIN_SEC = 2 * 3600      # never more often than this
 CHAINABUSE_CATEGORIES = ("PHISHING",)   # one call per category per read
 CHAINABUSE_TIME_BOX = 10
 CHAINABUSE_CHAINS = {"ETH": "eth", "BINANCE": "bsc", "BASE": "base", "TRON": "tron"}   # chains we track; others stored as is
+DEPSWEEP_BUDGET_SHARE = 0.10       # depsweep history in `finish`: at most this share of the budget that is left (and depsweep.TIME_BOX)
 DOMAINS_TIME_BOX = 170            # whole domain step inside `finish` (feeds + DNS + urlscan + pivot + wayback)
 MAX_DOMAINS_PUBLISHED = 300        # data.json `domains`
 MAX_DISCOVERED_PUBLISHED = 150     # room reserved in `domains` for the last week's domains found by us (listed first)
@@ -801,6 +802,8 @@ REGISTRANT_MAX_GROUP = 50          # a larger group is a registrar / privacy-pro
 REGISTRANT_SALT = "drainer-watch/registrant/v1"
 REGISTRANT_RESOLVE_PER_RUN = 20    # candidates in no list must resolve now (DoH)
 REGISTRANT_MAX_TRIES = 3
+
+DOMAIN_PASS_MIN_SLICE = 4           # domains.run: every later pass keeps at least this many seconds, so a squeezed box still runs them all
 
 # ---- RDAP (rdap.py): registrar / registry status of published, found-by-us and research domains ----
 RDAP_URL = "https://rdap.org/domain/"     # redirector: answers 302 to the registry's own RDAP server

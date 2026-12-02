@@ -7,6 +7,7 @@ Synthetic fixtures shaped after the two live false positives of 2026-12-02:
       (e.g. 13b576b285e9ac46c9d9d555ad41d33ba245dbd0dafa057690ed3afb6a8ce73e).
 """
 import json
+import time
 
 from drainerwatch import depsweep, fpguard, freeze, rollup
 from drainerwatch.db import add_evidence, connect
@@ -290,6 +291,39 @@ def test_lookup_caches_victims_of_guarded_subjects_within_the_cap():
     k = _db(kit="verify_account")
     _pull(k, T(0xA00), T0)
     assert depsweep.candidates(k, rollup.rollup(k, SeedSet(), {})) == []
+
+
+def test_lookup_stops_when_trongrid_fell_back_or_the_box_is_spent():
+    c = _db()
+    for k in range(3):
+        _pull(c, T(0xB00 + k), T0 + k * DAY)
+    rows = rollup.rollup(c, SeedSet(), {})
+    tg = FakeTg()
+    assert depsweep.lookup(c, rows, tg=tg, now=T0, limited=lambda: True) == 0 and tg.seen == []      # publicnode fallback: no history
+    assert depsweep.lookup(c, rows, tg=tg, now=T0, time_box=0) == 0 and tg.seen == []
+    assert depsweep.TIME_BOX <= 15
+    flip = iter([False, False, True, True, True, True, True, True])
+    tg = FakeTg()
+    assert depsweep.lookup(c, rows, tg=tg, now=T0, limited=lambda: next(flip)) == 1             # limit hit mid-run: stops early
+    assert len(tg.seen) == 1 and tg.deadline is not None
+
+
+def test_trongrid_client_gives_up_after_credit_limit_and_honours_deadline(monkeypatch):
+    from drainerwatch import fpguard, util
+    from drainerwatch.util import HttpError
+    n = []
+
+    def boom(*a, **k):
+        n.append(1)
+        raise HttpError("https://x: retries exhausted (HTTP 429)")
+    monkeypatch.setattr(fpguard, "http_json", boom)
+    tg = fpguard.TronGrid()
+    assert tg.history("T" + "1" * 33) is None and tg.limited          # two failed calls of the one history() -> limited
+    k = len(n)
+    assert tg.get("/x", {}) is None and len(n) == k                    # no more traffic
+    tg2 = fpguard.TronGrid()
+    tg2.deadline = time.monotonic() - 1
+    assert tg2.get("/x", {}) is None and len(n) == k
 
 
 def test_trongrid_history_counterparties_count_real_stablecoins_only():

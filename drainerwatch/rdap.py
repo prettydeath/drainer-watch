@@ -6,6 +6,11 @@ domain was abusive: the row stays and is marked `suspended`.
 * HTTP 429 from rdap.org stops the run; from a registry's own server it only defers that domain.
 * Cadence: once per domain per RDAP_RECHECK_SEC (a failed lookup again after RDAP_ERROR_RETRY_SEC, RDAP_MAX_TRIES in a row),
   at most RDAP_PER_RUN domains and RDAP_TIME_BOX seconds per run, RDAP_PACE_SEC between lookups; 
+* RDAP knows registrable domains only: a hostname (`api.amlbotpro.org`) is looked up as its apex (eTLD+1, Public Suffix List, ICANN
+  section), once per run per apex, and every listed host of that apex gets the apex's answer. Hosts under a shared platform
+  (PSL private section: pages.dev, vercel.app ... or constants.SHARED_HOSTS) are not looked up: the registry data would be the
+  platform's. A "not found" for a host that still resolves in DNS is not a state (a live domain is registered): it is an error and
+  is retried (RDAP_MAX_TRIES), the usual cause is a wrong apex or a registry hiccup.
 * Only the status list and the registration date are stored: no registrant data. The phishing site is never contacted.
 Never raises."""
 import json
@@ -18,8 +23,13 @@ import requests
 from urllib.parse import urlparse
 
 from . import domains as dm
+try:                            # a dependency (pyproject); without it the apex is the last two labels (+ a few known 2-level suffixes)
+    from publicsuffixlist import PublicSuffixList
+    _PSL_ALL, _PSL_ICANN = PublicSuffixList(), PublicSuffixList(only_icann=True)
+except Exception:  # noqa: BLE001
+    _PSL_ALL = _PSL_ICANN = None
 from .constants import (MAX_DOMAINS_PUBLISHED, RDAP_ERROR_RETRY_SEC, RDAP_HOLD, RDAP_MAX_BYTES, RDAP_MAX_TRIES, RDAP_PACE_SEC, RDAP_PER_RUN,
-                        RDAP_RECHECK_SEC, RDAP_URL)
+                        RDAP_RECHECK_SEC, RDAP_URL, SHARED_HOSTS)
 from .util import redact
 
 log = logging.getLogger("drainerwatch.rdap")
@@ -54,6 +64,27 @@ def parse(j):
                 continue
             break
     return sts, reg
+
+
+_FALLBACK_2LD = frozenset({"co.uk", "org.uk", "me.uk", "com.au", "net.au", "org.au", "co.nz", "co.za", "com.br", "com.cn", "com.tr", "com.ua", "co.jp",
+                           "co.in", "com.mx", "com.ar", "co.id", "com.sg", "com.hk", "com.tw", "co.kr"})
+
+
+def apex(host):
+    """(registrable domain, shared). `shared`: the host is a subdomain of a free-hosting platform (PSL private suffix / SHARED_HOSTS),
+    its RDAP record would be the platform's. apex None: the host is itself a public suffix / has no registrable part."""
+    h = str(host).strip().lower().rstrip(".")
+    if any(h == p or h.endswith("." + p) for p in SHARED_HOSTS):
+        return None, True
+    if _PSL_ALL is not None:
+        a = _PSL_ICANN.privatesuffix(h)
+        if a is None:
+            return None, False
+        suf_all, suf_icann = _PSL_ALL.publicsuffix(h), _PSL_ICANN.publicsuffix(h)
+        return a, bool(suf_all and suf_icann and suf_all != suf_icann)      # longer private suffix (x.pages.dev): shared platform
+    labels = h.split(".")
+    n = 3 if len(labels) > 2 and ".".join(labels[-2:]) in _FALLBACK_2LD else 2
+    return (".".join(labels[-n:]) if len(labels) >= n else None), False
 
 
 def lookup(domain, deadline):
@@ -107,30 +138,53 @@ def store(conn, domain, now, status, statuses, registered):
                  (domain, now, status, json.dumps(statuses) if statuses else None, registered, tries))
 
 
+def dns_ok(conn, domain):
+    r = conn.execute("SELECT status FROM domain_dns WHERE domain=?", (domain,)).fetchone()
+    return bool(r and r[0] == "ok")
+
+
 def rdap_pass(conn, now, deadline, limit=RDAP_PER_RUN):
-    """Look up the due domains. Counts dict; never raises."""
-    st = dict(picked=0, ok=0, notfound=0, held=0, errors=0, stopped=None)
+    """Look up the due domains (`limit` network lookups; shared-platform hosts cost none). Counts dict; never raises."""
+    st = dict(picked=0, ok=0, notfound=0, held=0, errors=0, shared=0, stopped=None)
+    cache = {}                                  # apex -> (status, statuses, registered) of this run
+    net = 0
     try:
-        todo = pick(conn, limit, now)
-        st["picked"] = len(todo)
-        for i, d in enumerate(todo):
-            if i:
-                _sleep(RDAP_PACE_SEC)
-            try:
-                status, sts, reg = lookup(d, deadline)
-            except dm._Stop as e:
-                st["stopped"] = str(e)
+        for _ in range(5):                      # shared hosts are stored without a request: pick again for the rest of the limit
+            todo = pick(conn, limit - net, now) if net < limit else []
+            st["picked"] += len(todo)
+            if not todo:
                 break
-            except Exception as e:  # noqa: BLE001 - this domain only
-                status, sts, reg = "error", [], None
-                log.info("rdap %s: %s", d, redact(e))
-            store(conn, d, now, status, sts, reg)
-            conn.commit()
-            if status == "error":
-                st["errors"] += 1
-            else:
-                st["ok" if status == "ok" else "notfound"] += 1
-                st["held"] += is_hold(sts)
+            for d in todo:
+                ap, shared = apex(d)
+                if shared or not ap:
+                    store(conn, d, now, "unsupported", [], None)           # not a registrable domain of its own: nothing to ask
+                    st["shared"] += 1
+                    continue
+                if ap not in cache:
+                    if net:
+                        _sleep(RDAP_PACE_SEC)
+                    try:
+                        cache[ap] = lookup(ap, deadline)
+                    except dm._Stop as e:
+                        st["stopped"] = str(e)
+                        break
+                    except Exception as e:  # noqa: BLE001 - this domain only
+                        cache[ap] = ("error", [], None)
+                        log.info("rdap %s: %s", ap, redact(e))
+                    net += 1
+                status, sts, reg = cache[ap]
+                if status == "notfound" and dns_ok(conn, d):
+                    status = "error"                                       # resolves, so it is registered: our lookup is wrong, retry later
+                store(conn, d, now, status, sts, reg)
+                conn.commit()
+                if status == "error":
+                    st["errors"] += 1
+                else:
+                    st["ok" if status == "ok" else "notfound"] += 1
+                    st["held"] += is_hold(sts)
+            if st["stopped"]:
+                break
+        conn.commit()
     except Exception as e:  # noqa: BLE001
         conn.rollback()
         st["stopped"] = "failed"

@@ -111,6 +111,7 @@ class TronRpc:
         self.interval = 0.35 if self.keyless else 0.0
         self.calls = 0
         self.limit_hits = 0
+        self.fell_back = False          # every TronGrid key was out of credits: the run went on keyless publicnode
         self.errors = 0
         self.bytes = 0
         self._ts: dict[int, int] = {}
@@ -154,6 +155,7 @@ class TronRpc:
                         log.warning("tron: TronGrid keys hit the credit limit, switching to %s for this run", TRON_API_KEYLESS)
                         self.url, self.trongrid, self.keyless = TRON_API_KEYLESS, False, False
                         self.pool = key_pool("_NO_KEYS_")
+                        self.fell_back = True
                         return self.post(path, body, retries, timeout)    # fresh attempts on the new endpoint
                     if self.keyless or len(self.pool) <= 1:
                         time.sleep(wait + 0.5)

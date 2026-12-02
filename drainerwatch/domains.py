@@ -34,7 +34,7 @@ from .constants import (ASN_RECHECK_SEC, CHAINABUSE_TIME_BOX, OTX_TIME_BOX, THRE
                         DNS_TIME_BOX, DNS_WORKERS, DOH_URLS, DOMAIN_FEEDS, DOMAIN_FEED_MAX_BYTES, DOMAIN_FEED_REFRESH_SEC,
                         DOMAIN_FEED_MIN, DOMAIN_FEED_RETRY_SEC, DOMAIN_PDNS_SOURCE, DOMAIN_PIVOT_SOURCE, DOMAIN_REGISTRANT_SOURCE, DOMAIN_RESEARCH_SOURCE, DOMAIN_SIMILAR_SOURCE, DOMAINS_TIME_BOX, FEED_BITS, INTEL_SOURCES, MAX_CLUSTERS_PUBLISHED, MAX_DISCOVERED_PUBLISHED,
                         MAX_DOMAINS_PUBLISHED,
-                        PD_TIME_BOX, PIVOT_TIME_BOX, RDAP_TIME_BOX, REGISTRANT_TIME_BOX, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES, URLSCAN_PACE_SEC, URLSCAN_PER_RUN,
+                        PD_TIME_BOX, PIVOT_TIME_BOX, DOMAIN_PASS_MIN_SLICE, RDAP_TIME_BOX, REGISTRANT_TIME_BOX, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES, URLSCAN_PACE_SEC, URLSCAN_PER_RUN,
                         URLSCAN_QUOTA_CACHE_SEC, URLSCAN_SEARCH_RESERVE, URLSCAN_SUBMIT_TIME_BOX, URLSCAN_TIME_BOX,
                         WAYBACK_TIME_BOX)
 from . import clnames, wayback
@@ -780,6 +780,16 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
     now = now or now_ts()
     t_end = _clock() + time_box
     out = {}
+    order = ("phishdestroy", "dns", "rdap", "urlscan", "urlscan_submit", "pivot", "brand", "otx", "threatfox", "chainabuse",
+             "registrant", "wayback")
+
+    def slot(name, own):
+        """Seconds for pass `name`: its own box, but never so much that a later pass is left under DOMAIN_PASS_MIN_SLICE (a squeezed box
+        used to feed the first passes and starve pivot / brand / intel / wayback). Unused time rolls on to the next pass."""
+        left = t_end - _clock()
+        later = len(order) - 1 - order.index(name)
+        return min(own, max(left - later * DOMAIN_PASS_MIN_SLICE, DOMAIN_PASS_MIN_SLICE), left)
+
     try:
         out["feeds"] = refresh_feeds(conn, now, force)
     except Exception as e:  # noqa: BLE001
@@ -793,7 +803,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         log.warning("research seeds failed: %s", redact(e))
     try:
         from . import intel_phishdestroy            # lazy: imports this module
-        box = min(PD_TIME_BOX, t_end - _clock())
+        box = slot("phishdestroy", PD_TIME_BOX)
         if box > 3:
             res = intel_phishdestroy.phishdestroy_pass(conn, now, _clock() + box)
             if res:
@@ -802,7 +812,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         conn.rollback()
         log.warning("phishdestroy pass failed: %s", redact(e))
     try:
-        box = min(DNS_TIME_BOX, t_end - _clock())
+        box = slot("dns", DNS_TIME_BOX)
         if box > 3:
             out["dns"] = dns_pass(conn, now, _clock() + box, dns_limit or DNS_PER_RUN)
     except Exception as e:  # noqa: BLE001
@@ -810,7 +820,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         log.warning("dns pass failed: %s", redact(e))
     try:
         from . import rdap                          # lazy: rdap imports this module
-        box = min(RDAP_TIME_BOX, t_end - _clock())
+        box = slot("rdap", RDAP_TIME_BOX)
         if box > 3:
             res = rdap.rdap_pass(conn, now, rdap._clock() + box)
             if res["picked"] or res["stopped"]:
@@ -819,7 +829,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         conn.rollback()
         log.warning("rdap pass failed: %s", redact(e))
     try:
-        box = min(URLSCAN_TIME_BOX, t_end - _clock())
+        box = slot("urlscan", URLSCAN_TIME_BOX)
         if box > 3:
             out["urlscan"] = urlscan_pass(conn, now, _clock() + box, limit or URLSCAN_PER_RUN, env("URLSCAN_API_KEY"))
     except Exception as e:  # noqa: BLE001
@@ -827,7 +837,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         log.warning("urlscan pass failed: %s", redact(e))
     try:
         from . import urlscan_submit                # lazy: imports this module
-        box = min(URLSCAN_SUBMIT_TIME_BOX, t_end - _clock())
+        box = slot("urlscan_submit", URLSCAN_SUBMIT_TIME_BOX)
         if box > 3:
             res = urlscan_submit.submit_pass(conn, now, _clock() + box, env("URLSCAN_API_KEY"))
             if res.get("polled") or res.get("submitted") or res.get("stopped") or res.get("errors"):
@@ -837,7 +847,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         log.warning("urlscan submit pass failed: %s", redact(e))
     try:
         from . import pivot                         # lazy: pivot imports this module
-        box = min(PIVOT_TIME_BOX, t_end - _clock())
+        box = slot("pivot", PIVOT_TIME_BOX)
         if box > 3:
             out["pivot"] = pivot.pivot_pass(conn, now, _clock() + box, env("URLSCAN_API_KEY"))
     except Exception as e:  # noqa: BLE001
@@ -845,7 +855,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         log.warning("pivot pass failed: %s", redact(e))
     try:
         from . import brandwatch                    # lazy: brandwatch imports this module
-        box = min(BRAND_TIME_BOX, t_end - _clock())
+        box = slot("brand", BRAND_TIME_BOX)
         if box > 3:
             res = brandwatch.brand_pass(conn, now, _clock() + box, env("URLSCAN_API_KEY"))
             if res.get("searches") or res.get("stopped") or res.get("errors"):
@@ -858,7 +868,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
                                     ("threatfox", intel_threatfox.threatfox_pass, "ABUSECH_AUTH_KEY", THREATFOX_TIME_BOX),
                                     ("chainabuse", intel_chainabuse.chainabuse_pass, "CHAINABUSE_API_KEY", CHAINABUSE_TIME_BOX)):
         try:
-            box = min(tbox, t_end - _clock())
+            box = slot(name, tbox)
             if box > 3:
                 out[name] = fn(conn, now, _clock() + box, env(keyname))
         except Exception as e:  # noqa: BLE001
@@ -866,7 +876,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
             log.warning("%s pass failed: %s", name, redact(e))
     try:
         from . import intel_registrant
-        box = min(REGISTRANT_TIME_BOX, t_end - _clock())
+        box = slot("registrant", REGISTRANT_TIME_BOX)
         if box > 3:
             res = intel_registrant.registrant_pass(conn, now, _clock() + box)
             if res.get("note") != "not due":
@@ -875,7 +885,7 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         conn.rollback()
         log.warning("registrant pass failed: %s", redact(e))
     try:
-        box = min(WAYBACK_TIME_BOX, t_end - _clock())
+        box = slot("wayback", WAYBACK_TIME_BOX)
         if box > 3:
             out["wayback"] = wayback.wayback_pass(conn, now, wayback._clock() + box, env("IA_ACCESS_KEY"), env("IA_SECRET_KEY"))
     except Exception as e:  # noqa: BLE001
