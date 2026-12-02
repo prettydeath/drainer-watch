@@ -316,7 +316,7 @@ def test_run_never_raises(monkeypatch):
 DOMAIN_KEYS = {"domain", "sources", "first_seen", "urlscan", "linked", "dns", "shared_host", "shared_platform", "archive", "alive", "pivot",
                "cluster", "project_ids", "state", "evidence", "score"}
 SRC0 = {k: dict(status="never", at="", checked="", domains=0) for k in ("otx", "threatfox", "chainabuse", "phishdestroy", "registrant")}
-EXTRA0 = dict(states=dict(alive=0, dead=0, suspended=0), rdap_checked=0, alive=0, discovered=0, archive_blocked=0, clusters=[], kit_files=[], project_ids=[], campaigns={}, brand_watch={}, sources_status=SRC0)
+EXTRA0 = dict(states=dict(alive=0, dead=0, suspended=0), rdap_checked=0, alive=0, discovered=0, archive_blocked=0, urlscan_submitted=0, clusters=[], kit_files=[], project_ids=[], campaigns={}, brand_watch={}, sources_status=SRC0)
 
 
 def test_empty_payload_shape():

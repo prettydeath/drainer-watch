@@ -826,3 +826,17 @@ SCORE_SUSPENDED = 1                # kept: a registrar hold is itself confirmati
 SCORE_DEAD = 0
 # hosts whose requests on a scanned page mean a web3 / wallet-connect flow (second signal of a brand lookalike)
 WEB3_HOSTS = ("walletconnect.com", "walletconnect.org", "walletconnect.network", "reown.com", "web3modal.org", "web3modal.com")
+
+# ---- fresh urlscan captures (urlscan_submit.py, URLSCAN_API_KEY only): urlscan visits our alive finds, never we ----
+URLSCAN_SUBMIT_TIME_BOX = 15        # seconds per run (poll pending results + submit)
+URLSCAN_SUBMIT_PER_RUN = 5          # new submissions per run
+URLSCAN_SUBMIT_PER_DAY = 30         # new submissions per 24 h (our own cap, far below urlscan's unlisted day limit)
+URLSCAN_SUBMIT_RESERVE = 200        # unlisted-scan day quota always left untouched (manual work)
+URLSCAN_SUBMIT_RETRIEVE_RESERVE = 300   # result polls stop below this much of the retrieve day quota
+URLSCAN_SUBMIT_STALE_SEC = 7 * 24 * 3600    # a domain is submitted when its newest scan is older than this (or missing)
+URLSCAN_SUBMIT_WAIT_SEC = 15        # a result is polled at the earliest this long after the submit
+URLSCAN_SUBMIT_GIVEUP_SEC = 3600    # a result still missing after this is given up (urlscan answers 404 until ready / when it failed)
+URLSCAN_SUBMIT_POLLS_PER_RUN = 10
+URLSCAN_SUBMIT_FEED_LOOKED_AT = 300     # feed candidates read per run before the corroboration filter
+URLSCAN_SUBMIT_VISIBILITY = "unlisted"  # result page /result/<uuid>/ stays viewable by link (checked 2026-12-02), not in public search
+URLSCAN_SUBMIT_TAGS = ("drainer-watch",)

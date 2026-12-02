@@ -405,7 +405,8 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
   "domains": [{"domain": "claim-airdrop.xyz", "sources": ["scamsniffer", "metamask"], "first_seen": "2026-11-29T08:00:00Z",
                "urlscan": {"ip": "188.114.97.3", "asn": "AS13335", "asnname": "CLOUDFLARENET - Cloudflare, Inc., US", "country": "US",
                            "title": "…", "url": "https://claim-airdrop.xyz/", "result_url": "https://urlscan.io/result/<uuid>/",
-                           "scanned_at": "2026-11-29T07:56:20Z"},          // null when urlscan has no scan
+                           "scanned_at": "2026-11-29T07:56:20Z", "fresh": true},   // null when urlscan has no scan; fresh (only when true) =
+                                                                    // captured on our own unlisted submission (urlscan_submit.py)
                "dns": {"status": "ok|nxdomain|noanswer|error", "resolved_at": "…Z", "cname": "last CNAME target or null",
                        "ips": [{"ip": "188.114.97.3", "asn": "AS13335", "asname": "CLOUDFLARENET - Cloudflare, Inc., US", "cc": "US",
                                 "first_seen": "…Z", "last_seen": "…Z", "past": true}]},   // dns null = never resolved; current IPs first, `past` = not in the latest answer, max 8
@@ -432,7 +433,7 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
                     // ips = current, comma-joined, max 4; asn digits; archive yyyymmddhhmmss|blocked|empty; pivot 1|empty;
                     // kits = 12-hex prefixes of its qualified kit files (max 5), pids = its projectIds, both comma-joined.
                     // Columns are only appended; without `columns` the file has the first three. Absent when there is no domain.
-                    "discovered": 0, "alive": 0, "archive_blocked": 0,
+                    "discovered": 0, "alive": 0, "archive_blocked": 0, "urlscan_submitted": 0,   // our urlscan submissions accepted in the last 24 h
                     "clusters": [{"id": "k_…", "domains": 0, "listed": 0, "discovered": 0, "hashes": 0, "project_ids": [], "sample": ["…"], "last_seen": "…Z"}],   // top 20
                     "kit_files": [{"sha256": "64 hex", "size": 0, "mime": "…", "path": "/assets/x.js or null", "first_seen": "…Z", "last_seen": "…Z",
                                    "status": "qualified", "hits": 0, "result_domains": 0, "domains": 0, "listed": 0, "discovered": 0, "alive": 0,

@@ -213,6 +213,14 @@ CREATE TABLE IF NOT EXISTS registrant_pending (  -- candidate in no list: must r
 CREATE TABLE IF NOT EXISTS domain_rdap (
     domain TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, status TEXT NOT NULL, statuses TEXT, registered INTEGER, tries INTEGER NOT NULL DEFAULT 1
 ) WITHOUT ROWID;
+-- fresh urlscan captures (urlscan_submit.py): our own unlisted submissions; status pending|ready|gone|rejected|error
+-- (rejected = urlscan refused the submit, uuid NULL); scanned_at = urlscan task time of a ready scan
+CREATE TABLE IF NOT EXISTS urlscan_submits (
+    id INTEGER PRIMARY KEY, domain TEXT NOT NULL, uuid TEXT UNIQUE, submitted_at INTEGER NOT NULL, status TEXT NOT NULL,
+    checked_at INTEGER, tries INTEGER NOT NULL DEFAULT 0, scanned_at INTEGER, note TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_usub_domain ON urlscan_submits(domain, submitted_at);
+CREATE INDEX IF NOT EXISTS ix_usub_status ON urlscan_submits(status, submitted_at);
 CREATE TABLE IF NOT EXISTS alerted (chain TEXT NOT NULL, address TEXT NOT NULL, tier TEXT, sent_at INTEGER,
     PRIMARY KEY (chain, address));
 """

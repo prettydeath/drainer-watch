@@ -107,6 +107,9 @@ flowchart LR
    button that searches every domain we keep (`domains-index.txt`, fetched only on request) by name, IP, ASN, cluster, kit-file
    sha256 or projectId. Kit-file hashes, projectIds and the hosts kit pages contact are published as indicators: blocks on the
    Domains tab and machine-readable `kit-iocs.csv` / `kit-iocs.json` next to `data.json`.
+   With the key, alive finds whose newest urlscan scan is older than a week are also submitted to urlscan (a few per run,
+   visibility `unlisted`, tag `drainer-watch`): urlscan visits the page, and the fresh capture becomes the domain's scan
+   (`urlscan.fresh: true` in `data.json`). Unlisted scans stay out of urlscan's public search, but their result page opens by link.
 5. **Publish.** `render` writes `data.json`; `pages.yml` builds the web app in `web/` and deploys it next to the data.
    The full database and the large CSVs go to the `data-latest` release.
 
@@ -221,6 +224,32 @@ All optional:
 
 Operator inputs in `data/`: `seeds.csv` (`chain,address,label,source`), `allowlist.csv` (`chain,address,note`),
 `intel.csv` (`chain,address,label`).
+
+</details>
+
+<details>
+<summary><b>Private kit-file archive (local use only)</b></summary>
+
+`kitarchive` keeps a private copy of the kit files listed in `kit-iocs.json` (or in a local database with `--db`). It is never run
+in CI and its output is never published. Each file is fetched from urlscan.io with your `URLSCAN_API_KEY`, its sha256 is checked,
+and the bytes go straight into a password-protected archive (password `infected`; AES-256 when `pyzipper` is installed, else
+ZipCrypto). No kit file is ever written to disk in the clear. Every run adds one write-once `kits-<UTC time>Z.kitzip` (7-Zip opens it)
+and updates `kit-manifest.json` / `kit-manifest.csv` (sha256, size, mime, path, first / last seen, cluster, sample domains defanged,
+urlscan uuid, archive). Files already in the manifest are skipped; misses are retried after a week. The folder must be outside the
+repository (`--force` overrides); the archive patterns are in `.gitignore`.
+
+```bash
+python -m drainerwatch kitarchive --out D:\kit-archive --env-file keys.env --limit 50
+python -m drainerwatch kitarchive --out D:\kit-archive --since 2026-12-01 --timestamp   # RFC 3161 stamp of a manifest copy
+openssl ts -verify -data manifests\kit-manifest-<time>Z.json -in manifests\kit-manifest-<time>Z.json.tsr -CAfile cacert.pem -untrusted tsa.crt
+```
+
+`cacert.pem` and `tsa.crt` come from <https://freetsa.org/files/>. Daily on Windows (Task Scheduler, 06:30):
+
+```bat
+schtasks /Create /SC DAILY /ST 06:30 /TN "drainerwatch-kitarchive" /TR "cmd /c cd /d C:\path\to\drainer-watch && python -m drainerwatch kitarchive --out D:\kit-archive --env-file C:\path\to\keys.env --timestamp >> D:\kit-archive\run.log 2>&1"
+un.log 2>&1"
+```
 
 </details>
 

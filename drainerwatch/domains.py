@@ -35,7 +35,7 @@ from .constants import (ASN_RECHECK_SEC, CHAINABUSE_TIME_BOX, OTX_TIME_BOX, THRE
                         DOMAIN_FEED_MIN, DOMAIN_FEED_RETRY_SEC, DOMAIN_PDNS_SOURCE, DOMAIN_PIVOT_SOURCE, DOMAIN_REGISTRANT_SOURCE, DOMAIN_RESEARCH_SOURCE, DOMAIN_SIMILAR_SOURCE, DOMAINS_TIME_BOX, FEED_BITS, INTEL_SOURCES, MAX_CLUSTERS_PUBLISHED, MAX_DISCOVERED_PUBLISHED,
                         MAX_DOMAINS_PUBLISHED,
                         PD_TIME_BOX, PIVOT_TIME_BOX, RDAP_TIME_BOX, REGISTRANT_TIME_BOX, SHARED_HOSTS, URLSCAN_DOM_MAX_BYTES, URLSCAN_PACE_SEC, URLSCAN_PER_RUN,
-                        URLSCAN_QUOTA_CACHE_SEC, URLSCAN_SEARCH_RESERVE, URLSCAN_TIME_BOX,
+                        URLSCAN_QUOTA_CACHE_SEC, URLSCAN_SEARCH_RESERVE, URLSCAN_SUBMIT_TIME_BOX, URLSCAN_TIME_BOX,
                         WAYBACK_TIME_BOX)
 from . import clnames, wayback
 from .db import meta_get, meta_set
@@ -395,6 +395,8 @@ def quota(conn, us, now):
     if q is None:
         return None
     c = dict(at=now, search=int((q.get("search") or {}).get("remaining") or 0), retrieve=int((q.get("retrieve") or {}).get("remaining") or 0))
+    if isinstance(q.get("unlisted"), dict):         # unlisted-scan submissions (urlscan_submit.py)
+        c["unlisted"] = int(q["unlisted"].get("remaining") or 0)
     meta_set(conn, "urlscan:quota", json.dumps(c))
     return c
 
@@ -824,6 +826,16 @@ def run(conn, time_box=DOMAINS_TIME_BOX, now=None, force=False, limit=URLSCAN_PE
         conn.rollback()
         log.warning("urlscan pass failed: %s", redact(e))
     try:
+        from . import urlscan_submit                # lazy: imports this module
+        box = min(URLSCAN_SUBMIT_TIME_BOX, t_end - _clock())
+        if box > 3:
+            res = urlscan_submit.submit_pass(conn, now, _clock() + box, env("URLSCAN_API_KEY"))
+            if res.get("polled") or res.get("submitted") or res.get("stopped") or res.get("errors"):
+                out["urlscan_submit"] = res
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        log.warning("urlscan submit pass failed: %s", redact(e))
+    try:
         from . import pivot                         # lazy: pivot imports this module
         box = min(PIVOT_TIME_BOX, t_end - _clock())
         if box > 3:
@@ -954,6 +966,8 @@ def payload(conn, contracts, now):
     rd = rdap.row_info(conn, names_)
     rconf = research.confidences(conn, names_)
     facts = corroboration.facts(conn, names_)
+    from . import urlscan_submit
+    fresh = urlscan_submit.fresh(conn, names_)
     nxm = {}
     for i in range(0, len(names_), 400):
         part = names_[i:i + 400]
@@ -962,6 +976,8 @@ def payload(conn, contracts, now):
     for e in rows:
         e["dns"] = dns.get(e["domain"])
         e["alive"] = bool(e["dns"] and e["dns"]["status"] == "ok")
+        if e["urlscan"] and e["domain"] in fresh and e["urlscan"]["result_url"] == f"{URLSCAN}/result/{fresh[e['domain']]}/":
+            e["urlscan"]["fresh"] = True                # urlscan captured it on our submission (unlisted; result page viewable by link)
         e["archive"] = arch.get(e["domain"])
         p = shared_platform(e["domain"])
         e["shared_host"] = bool(p)
@@ -998,6 +1014,7 @@ def payload(conn, contracts, now):
     total["resolved"] = sum(1 for e in rows if e["dns"] and e["dns"]["status"] == "ok")
     total["alive"] = one("SELECT COUNT(*) FROM domains d JOIN domain_dns n ON n.domain=d.domain AND n.status='ok' WHERE d.listed=1")
     total["discovered"] = one("SELECT COUNT(*) FROM domains WHERE listed=1 AND (sources & ?)=0", FEED_MASK)
+    total["urlscan_submitted"] = urlscan_submit.submitted_24h(conn, now)
     total["archive_blocked"] = one("SELECT COUNT(*) FROM domain_archive WHERE status='blocked'")
     total["clusters"] = clusters[:MAX_CLUSTERS_PUBLISHED]
     total["kit_files"], total["project_ids"] = pivot.published(pivot.indicators(conn, member, cl_by_id))

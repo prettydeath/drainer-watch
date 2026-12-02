@@ -21,3 +21,14 @@ __pycache__/
 /tests/backtest/private/
 /site_preview/
 .health_state.json
+
+# private kit-file archive (drainerwatch kitarchive): password-protected samples + manifests, never committed
+kit-archive/
+kitarchive*/
+*.kitzip
+*.kitzip.part
+kit-manifest*.json
+kit-manifest*.csv
+kit-archive-state.json
+*.tsr
+*.tsq

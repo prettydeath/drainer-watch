@@ -401,6 +401,8 @@ def main(argv=None):
     s.add_argument("--budget-sec", type=int, default=3600)
     s.add_argument("--env-file", default=None)
     s.set_defaults(fn=cmd_incidents)
+    from . import kitarchive                        # private kit-file archive (local use only, never in CI)
+    kitarchive.register(sub)
     args = p.parse_args(argv)
     if getattr(args, "env_file", None):
         loaded = load_env_file(args.env_file, names={"ETHERSCAN_API_KEYS", "ETH_RPC_URL", "TRONGRID_API_KEYS"})
