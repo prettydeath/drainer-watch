@@ -539,4 +539,5 @@ html[lang="uk"] .member .t { font-size: 12px; }
 
 /* Domains table: page titles, campaign and pivot lines wrap inside the domain cell (td is nowrap by default) */
 #domains .ledger.rank td.who { white-space: normal; max-width: 34ch; }
+@media (min-width: 900px) { #domains .ledger.rank td.who { min-width: 40ch; max-width: 60ch; width: 38%; } }
 #domains .ledger.rank td.who .addr { white-space: normal; flex-wrap: wrap; overflow-wrap: anywhere; }
