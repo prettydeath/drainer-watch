@@ -16,7 +16,7 @@ from .constants import (GAP_AFTER_SEC, ALLOWLIST, ALLOWLIST_CSV, APPROVAL_KEEP_S
                         PERMIT2, PERMIT_SELECTORS, PHISH_MULTICALL_SELECTORS, SEL_INCREASE_ALLOWANCE, REDFLAG_SELECTORS, SEL_MS_NEW_DEPOSIT, SEL_MULTICALL_DEADLINE,
                         SEL_P2_TRANSFER_FROM, SEL_P2_TRANSFER_FROM_BATCH, SEL_R02_EXACT_INPUT_SINGLE, SEL_TRANSFER_FROM,
                         SEL_V3_EXACT_INPUT_SINGLE, SWAP_V2_ETH_IN_SELECTORS, SWAP_V2_SELECTORS, XSPLIT_MAX_GAP, ZERO)
-from .db import add_evidence, meta_get, meta_set
+from .db import SPLIT_ROLES, add_evidence, meta_get, meta_set
 from .gaps import add_gap, load_gaps  # noqa: F401 - load_gaps is re-exported
 from .seeds import load_allowlist
 from .rpc import Rpc, parse_logs
@@ -57,6 +57,7 @@ class Ctx:
         self.seed_index = None
         self.fixed_family = family_index  # backtest: family library fixed by the caller (seeds may be disabled)
         self.subjects: dict = {}
+        self.payout_seen: set = set()     # (drainer, wallet, tx) payout legs recorded this run: one count per tx
         self.pending_x: dict = {}
         self.xs_carry: list = []          # R-A1: pull legs of the last blocks of the previous chunk
         self.mb: dict = {}                # tx -> mint/burn transfers (redemption guard), pruned with xs_carry
@@ -245,12 +246,12 @@ def refresh_known(ctx):
                                                               (chain,))}
     # split payouts only: customer (MS bait) / collector (D8 recipient) wallets do not feed D3/D4 candidate generation
     ctx.payout_wallets = {r["wallet"] for r in conn.execute(
-        "SELECT DISTINCT wallet FROM payouts WHERE chain=? AND role IN ('affiliate','operator')", (chain,))}
+        "SELECT DISTINCT wallet FROM payouts WHERE chain=? AND role IN ('affiliate','operator','split')", (chain,))}
     ctx.payout_wallets |= set(ctx.seeds.addresses(chain))
     ctx.payout_wallets.discard(ZERO)   # a split leg to 0x0 is a burn, never an operator wallet
     # strong operator wallets: seeds, and payout wallets of T1 contracts that are EOAs (no code)
     t1 = [r["wallet"] for r in conn.execute("SELECT DISTINCT p.wallet FROM payouts p JOIN contracts c ON c.chain=p.chain "
-                                            "AND c.address=p.drainer WHERE p.chain=? AND c.tier='T1' AND p.role IN ('affiliate','operator')", (chain,))]
+                                            "AND c.address=p.drainer WHERE p.chain=? AND c.tier='T1' AND p.role IN ('affiliate','operator','split')", (chain,))]
     t1 = [w for w in t1 if not ctx.is_allowed(w)]
     if t1:
         ctx.ensure_codes(t1, cap=100)
@@ -259,25 +260,43 @@ def refresh_known(ctx):
         "SELECT address FROM contracts WHERE chain=? AND tier IN ('T1','T2')", (chain,))}
 
 
-def update_payouts(conn, chain, drainer, recipients):
+def update_payouts(conn, chain, drainer, recipients, txs_of=None, seen=None):
+    """Record one split. The role comes from THIS split (the detectors rank shares inside the split: larger =
+    affiliate, smaller = operator) and is never re-ranked against other splits of the drainer: per-role counters
+    affiliate_txs / operator_txs, published role = the majority (the latest one on a tie). share = mean over the splits.
+    txs counts every tx once per wallet: txs_of {wallet: txs of its legs} and seen {(drainer, wallet, tx)} (this run's
+    pull legs already recorded by add_payout, e.g. a kit pull of the same tx) keep a leg from being counted twice."""
     for r in recipients:
-        row = conn.execute("SELECT share,txs,role FROM payouts WHERE chain=? AND drainer=? AND wallet=?",
-                           (chain, drainer, r["wallet"])).fetchone()
-        if row and row["role"] not in ("affiliate", "operator"):     # was customer/collector: becomes a split payout
-            conn.execute("UPDATE payouts SET share=?, txs=txs+1, role=? WHERE chain=? AND drainer=? AND wallet=?",
-                         (r["share"], r["role"], chain, drainer, r["wallet"]))
-        elif row:
-            n = row["txs"] + 1
-            conn.execute("UPDATE payouts SET share=?, txs=? WHERE chain=? AND drainer=? AND wallet=?",
-                         ((row["share"] * row["txs"] + r["share"]) / n, n, chain, drainer, r["wallet"]))
-        else:
-            conn.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES(?,?,?,?,?,1)",
-                         (chain, drainer, r["wallet"], r["role"], r["share"]))
-    rows = conn.execute("SELECT wallet,share FROM payouts WHERE chain=? AND drainer=? AND role IN ('affiliate','operator') "
-                        "ORDER BY share DESC", (chain, drainer)).fetchall()
-    for i, row in enumerate(rows):
-        conn.execute("UPDATE payouts SET role=? WHERE chain=? AND drainer=? AND wallet=?",
-                     ("affiliate" if i == 0 else "operator", chain, drainer, row["wallet"]))
+        w, role = r["wallet"], r["role"]
+        legs = set((txs_of or {}).get(w, ()))
+        dup = seen is not None and any((drainer, w, t) in seen for t in legs)
+        if seen is not None:
+            seen.update((drainer, w, t) for t in legs)
+        aff, op = int(role == "affiliate"), int(role == "operator")
+        row = conn.execute("SELECT share,txs,role,affiliate_txs,operator_txs FROM payouts WHERE chain=? AND drainer=? AND wallet=?",
+                           (chain, drainer, w)).fetchone()
+        if not row:
+            conn.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs,affiliate_txs,operator_txs) VALUES(?,?,?,?,?,1,?,?)",
+                         (chain, drainer, w, role, r["share"], aff, op))
+            continue
+        a, o = (row["affiliate_txs"] or 0) + aff, (row["operator_txs"] or 0) + op
+        new_role = "affiliate" if a > o else "operator" if o > a else role
+        n = (row["affiliate_txs"] or 0) + (row["operator_txs"] or 0)
+        if row["role"] in SPLIT_ROLES and row["share"] is not None:
+            n = max(1, n)
+            share = (row["share"] * n + r["share"]) / (n + 1)
+        else:                                   # was customer / collector: its first split share
+            share = r["share"]
+        conn.execute("UPDATE payouts SET share=?, txs=?, role=?, affiliate_txs=?, operator_txs=? WHERE chain=? AND drainer=? "
+                     "AND wallet=?", (share, row["txs"] + (0 if dup else 1), new_role, a, o, chain, drainer, w))
+
+
+def legs_by_wallet(legs):
+    """{recipient: {tx}} of split legs (dicts with 'to' and 'tx')."""
+    out = defaultdict(set)
+    for x in legs:
+        out[x["to"]].add(x["tx"])
+    return out
 
 
 def store_approvals(ctx, approvals, ts):
@@ -392,7 +411,8 @@ def process_chunk(ctx, a, b, logs, txmeta=None):
             ctx.stats["d2_spoof"] += 1
             continue
         if add_evidence_pending(ctx, "split_pull", drainer, tx, agg["block"], det):
-            update_payouts(ctx.conn, chain, drainer, agg["recipients"])
+            update_payouts(ctx.conn, chain, drainer, agg["recipients"], legs_by_wallet([x for x, _ in agg["legs"]]),
+                           ctx.payout_seen)
         for x, victim in agg["legs"]:
             ctx.pdr.append(ctx.drain_row(x, victim, drainer))
         ctx.d5(drainer, tx, agg["block"])
@@ -455,7 +475,7 @@ def process_chunk(ctx, a, b, logs, txmeta=None):
                     continue
                 if add_evidence_pending(ctx, "eoa_spender_pull", c["spender"], c["tx"], c["block"],
                                         dict(victim=c["frm"], recipient=c["to"], token=c["token"], via=c["via"])):
-                    add_payout(ctx.conn, chain, c["spender"], c["to"], "collector")
+                    add_payout(ctx.conn, chain, c["spender"], c["to"], "collector", c["tx"], ctx.payout_seen)
                 ctx.pdr.append(d)
                 ctx.stats["d8_confirmed"] += 1
 
@@ -542,7 +562,7 @@ def xsplit(ctx, tr):
         first = res["txs"][0]
         det = dict(victims=[victim], token=token, caller=caller, txs=res["txs"], recipients=res["recipients"])
         if add_evidence_pending(ctx, "split_xtx", subject, first, res["legs"][0]["block"], det):
-            update_payouts(ctx.conn, chain, subject, res["recipients"])
+            update_payouts(ctx.conn, chain, subject, res["recipients"], legs_by_wallet(res["legs"]), ctx.payout_seen)
         for x in res["legs"]:
             ctx.pdr.append(ctx.drain_row(x, victim, subject))
         if ctx.is_contract(subject):
@@ -623,9 +643,14 @@ def kit_public_calls(ctx, txmeta):
         d7(ctx, rows)
 
 
-def add_payout(conn, chain, drainer, wallet, role):
+def add_payout(conn, chain, drainer, wallet, role, tx=None, seen=None):
     """Payout wallet with a fixed role (customer: MS Drainer bait argument / withdraw caller; collector: D8 recipient).
-    These roles are never re-ranked by update_payouts and carry no share."""
+    These roles carry no share; a later split of the wallet turns the row into a split payout. tx + seen: a leg already
+    counted for this wallet in this run (by a split of the same tx) is not counted again."""
+    if seen is not None and tx:
+        if (drainer, wallet, tx) in seen:
+            return
+        seen.add((drainer, wallet, tx))
     if conn.execute("UPDATE payouts SET txs=txs+1 WHERE chain=? AND drainer=? AND wallet=?",
                     (chain, drainer, wallet)).rowcount == 0:
         conn.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES(?,?,?,?,NULL,1)",

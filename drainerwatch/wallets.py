@@ -91,6 +91,8 @@ def payload(conn, contracts, freezable, operators, limit=MAX_WALLETS, per=MAX_IN
                                      amount=r["amount"], symbol=r["symbol"], usd=_num(r["usd"]),
                                      confidence=r["confidence"]))
 
+    from .payclass import load as payout_kinds
+    kinds = payout_kinds(conn)
     out = {}
     for k in order[:limit]:
         g = agg.get(k)
@@ -103,4 +105,6 @@ def payload(conn, contracts, freezable, operators, limit=MAX_WALLETS, per=MAX_IN
             outflows_known=out_links.get(k, []), first_in=iso(g["first"]) if g and g["first"] else None,
             last_in=iso(g["last"]) if g and g["last"] else None, total_in_usd=round(g["usd"], 2) if g else 0.0,
             n_in=g["n"] if g else 0)
+        if k in kinds:                       # custodial deposit / energy-rental payment address (payclass.py)
+            out[k[0] + ":" + k[1]].update(kind=kinds[k]["kind"], service=kinds[k]["service"])
     return out

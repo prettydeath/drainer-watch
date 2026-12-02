@@ -128,6 +128,11 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
                         time_box=max(0, min(depsweep.TIME_BOX, DEPSWEEP_BUDGET_SHARE * left)),
                         limited=lambda: bool(getattr(trpc, "fell_back", False)))
         tick("depsweep history")
+        if "tron" in chains:                             # custodial deposit / energy-payment payout wallets (TRON)
+            from . import payclass
+            left = budget_sec - (time.monotonic() - t0)
+            payclass.lookup(conn, time_box=max(0, min(payclass.TIME_BOX, DEPSWEEP_BUDGET_SHARE * left)))
+            tick("payout classes")
         fpguard.lookup_arkham(conn, rows)               # Arkham Intel entities (only with ARKHAM_API_KEY)
         tick("arkham")
         rows = rollup.rollup(conn, sd, labels)

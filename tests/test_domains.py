@@ -173,8 +173,8 @@ def seed_known(conn):
                                     (a(0xD1), "T2", None, "[]"), (a(0x5E), "T2", None, '["service_sweep_capped"]')):
         conn.execute("INSERT INTO contracts(chain,address,tier,score,labels,category,first_seen,last_seen) VALUES('eth',?,?,50,?,?,"
                      "'2026-11-01T00:00:00Z','2026-11-02T00:00:00Z')", (addr, tier, labels, cat))
-    conn.execute("INSERT INTO payouts VALUES('eth',?,?,'operator',0.2,1)", (a(0xD1), a(0xBB)))      # payout wallet of a T2 drainer
-    conn.execute("INSERT INTO payouts VALUES('eth',?,?,'operator',0.2,1)", (a(0x5E), a(0x99)))      # of a capped service sweep
+    conn.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'operator',0.2,1)", (a(0xD1), a(0xBB)))      # payout wallet of a T2 drainer
+    conn.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'operator',0.2,1)", (a(0x5E), a(0x99)))      # of a capped service sweep
     conn.execute("INSERT INTO contract_deployer(chain,address,deployer) VALUES('eth',?,?)", (a(0xD1), a(0xDE)))
     conn.execute("INSERT INTO contracts(chain,address,tier,score,labels) VALUES('tron',?,'T1',90,'[]')", (TRON,))
     conn.commit()

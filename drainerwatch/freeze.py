@@ -19,7 +19,7 @@ FREEZABLE = {
     "tron": [("TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "USDT", 6, "Tether", "e47d6060")],
 }
 SEL_BALANCE = "70a08231"
-FREEZE_ROLES = ("operator", "affiliate", "collector", "customer", "worker", "funder")
+FREEZE_ROLES = ("operator", "affiliate", "split", "collector", "customer", "worker", "funder")
 FREEZE_MAX_ADDRS = 300
 FREEZE_CACHE_SEC = 30 * 60
 FREEZE_MIN_USD = 100.0
@@ -39,13 +39,16 @@ def targets(conn):
     rows = conn.execute("SELECT chain,address,tier,last_seen FROM contracts WHERE tier IN ('T1','T2') "
                         "ORDER BY tier, last_seen DESC").fetchall()
     tier = {(r["chain"], r["address"]): r["tier"] for r in rows}
+    from .payclass import load as payout_kinds
+    custodial = {k for k, v in payout_kinds(conn).items() if v["kind"] == "custodial_deposit"}   # swept: no balance
     out = {}
     for r in rows:
-        if r["chain"] in FREEZABLE:
+        if r["chain"] in FREEZABLE and (r["chain"], r["address"]) not in custodial:   # a W12 subject can be one too
             out.setdefault((r["chain"], r["address"]), (r["chain"], r["address"], "drainer", r["address"], r["tier"]))
     q = "SELECT chain,drainer,wallet,role FROM payouts WHERE role IN (%s)" % ",".join("?" * len(FREEZE_ROLES))
     pays = sorted((p for p in conn.execute(q, FREEZE_ROLES) if (p["chain"], p["drainer"]) in tier
-                   and p["chain"] in FREEZABLE), key=lambda p: tier[(p["chain"], p["drainer"])])
+                   and p["chain"] in FREEZABLE and (p["chain"], p["wallet"]) not in custodial),
+                  key=lambda p: tier[(p["chain"], p["drainer"])])
     for p in pays:
         out.setdefault((p["chain"], p["wallet"]), (p["chain"], p["wallet"], p["role"], p["drainer"],
                                                    tier[(p["chain"], p["drainer"])]))
@@ -132,3 +135,25 @@ def payload(conn, min_usd=FREEZE_MIN_USD):
             total[t[3]] += usd
     out.sort(key=lambda x: -x["usd"])
     return out, {k: round(v, 2) for k, v in sorted(total.items())}
+
+
+def service_requests(conn):
+    """Custodial deposit addresses (payclass.py) among the payout wallets of T1/T2 subjects: not a freeze target (the
+    service sweeps them empty), but a request to the service identifies the account. Best tier first."""
+    from .payclass import load as payout_kinds
+    kinds = {k: v for k, v in payout_kinds(conn).items() if v["kind"] == "custodial_deposit"}
+    if not kinds:
+        return []
+    tier = {(r["chain"], r["address"]): r["tier"] for r in conn.execute(
+        "SELECT chain,address,tier FROM contracts WHERE tier IN ('T1','T2')")}
+    out = {}
+    for p in conn.execute("SELECT chain,drainer,wallet,role FROM payouts"):
+        k = (p["chain"], p["wallet"])
+        t = tier.get((p["chain"], p["drainer"]))
+        if k not in kinds or not t:
+            continue
+        g = out.setdefault(k, dict(chain=k[0], address=k[1], service=kinds[k]["service"], sink=kinds[k]["sink"],
+                                   drainers=[], drainer_tier=t))
+        g["drainers"].append(dict(drainer=p["drainer"], tier=t, role=p["role"]))
+        g["drainer_tier"] = min(g["drainer_tier"], t)
+    return sorted(out.values(), key=lambda g: (g["drainer_tier"], -len(g["drainers"])))

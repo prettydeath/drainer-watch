@@ -17,7 +17,7 @@ from .constants import (CHAINS, MIN_USD, TRON_ALLOWLIST, TRON_FEE_WINDOW, TRON_K
                         TRON_SIGNER_MAX_TXS, TRON_SIGNER_MAX_VICTIMS_RUN, TRON_GENERIC_MAX_LOOKUPS, TRON_GENERIC_RESERVE,
                         XSPLIT_MAX_GAP)
 from .db import meta_get, meta_set
-from .scan import Ctx, add_evidence_pending, add_payout, load_state, plan_range, update_payouts
+from .scan import Ctx, add_evidence_pending, add_payout, legs_by_wallet, load_state, plan_range, update_payouts
 from .seeds import load_allowlist
 from .tron import TRON_ZERO, TronRpc, is_tron_addr, parse_block, parse_infos, signer_of
 from .util import HttpError, now_ts
@@ -345,7 +345,7 @@ def pulls_t1(ctx, tr):
             det = dict(victim=p["frm"], caller=p["caller"], recipient=p["to"], token=p["token"],
                        kit=info["kit"] or "owner_gated_puller", caller_is_creator=info.get("origin") == p["caller"])
             if add_evidence_pending(ctx, "kit_pull", p["subject"], p["tx"], p["block"], det):
-                add_payout(ctx.conn, CHAIN, p["subject"], p["to"], "collector")
+                add_payout(ctx.conn, CHAIN, p["subject"], p["to"], "collector", p["tx"], ctx.payout_seen)
             ctx.pdr.append(d)
             ctx.bytecode_ev(p["subject"], p["tx"], p["block"])
             ctx.stats["t1_kit_pull"] += 1
@@ -364,7 +364,7 @@ def pulls_t1(ctx, tr):
                 continue
             if add_evidence_pending(ctx, "eoa_spender_pull", p["subject"], p["tx"], p["block"],
                                     dict(victim=p["frm"], recipient=p["to"], token=p["token"], via="transferFrom")):
-                add_payout(ctx.conn, CHAIN, p["subject"], p["to"], "collector")
+                add_payout(ctx.conn, CHAIN, p["subject"], p["to"], "collector", p["tx"], ctx.payout_seen)
             ctx.pdr.append(d)
             ctx.stats["t3_eoa_pull"] += 1
     return pulls
@@ -424,7 +424,7 @@ def generic_pulls(ctx, pulls):
             det["puller"] = bool(si.get("puller"))
             type_ = "tron_contract_pull"
         if add_evidence_pending(ctx, type_, s, p["tx"], p["block"], det) and p["to"] not in (s, p["frm"]):
-            add_payout(ctx.conn, CHAIN, s, p["to"], "collector")
+            add_payout(ctx.conn, CHAIN, s, p["to"], "collector", p["tx"], ctx.payout_seen)
         ctx.pdr.append(d)
         ctx.stats["t_" + type_] += 1
 
@@ -470,7 +470,7 @@ def xsplit_t1(ctx, pulls):
         first = res["txs"][0]
         det = dict(victims=[victim], token=token, caller=caller, txs=res["txs"], recipients=res["recipients"])
         if add_evidence_pending(ctx, "split_xtx", subject, first, res["legs"][0]["block"], det):
-            update_payouts(ctx.conn, CHAIN, subject, res["recipients"])
+            update_payouts(ctx.conn, CHAIN, subject, res["recipients"], legs_by_wallet(res["legs"]), ctx.payout_seen)
         for x in res["legs"]:
             ctx.pdr.append(ctx.drain_row(x, victim, subject))
         if si["is_contract"]:
@@ -502,7 +502,7 @@ def single_split(ctx, tr):
         rec = [dict(wallet=w, share=round(s, 4), role="affiliate" if i == 0 else "operator") for i, (w, s) in enumerate(ranked)]
         det = dict(victims=[c["victim"]], token=c["token"], recipients=rec)
         if add_evidence_pending(ctx, "split_pull", tx["to"], c["tx"], c["block"], det):
-            update_payouts(ctx.conn, CHAIN, tx["to"], rec)
+            update_payouts(ctx.conn, CHAIN, tx["to"], rec, {w: {c["tx"]} for w in c["per"]}, ctx.payout_seen)
         for x in c["legs"]:
             ctx.pdr.append(ctx.drain_row(x, c["victim"], tx["to"]))
         ctx.bytecode_ev(tx["to"], c["tx"], c["block"])

@@ -299,7 +299,7 @@ def test_counterfactual_multi_never_t2_alone_and_needs_one_shot_children():
 
 # ---------- clusters / W12-W13 / freeze ----------
 def _payout(conn, drainer, wallet, txs=3):
-    conn.execute("INSERT INTO payouts VALUES('eth',?,?,'collector',NULL,?)", (drainer, wallet, txs))
+    conn.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'collector',NULL,?)", (drainer, wallet, txs))
 
 
 def _row(addr, tier, labels):

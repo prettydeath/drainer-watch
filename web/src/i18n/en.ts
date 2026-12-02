@@ -338,6 +338,7 @@ export const en = {
   'cs.notComputed': 'Not computed yet for this data.',
   'cs.noFreeze': 'No freezable stablecoin balance found on its linked wallets at the last check.',
   'cs.frozen': 'already frozen',
+  'cs.requestService': 'deposit address at a custodial service{svc}: swept empty, no freeze target; a request to the service identifies the account',
   'cs.approvalOnly': '{wallets} gave this {what} {unl}permission to spend {their} {syms}{kitAmt}; nothing has been taken yet. ',
   'cs.unlimited': 'unlimited ',
   'cs.its': 'its',

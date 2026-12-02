@@ -291,15 +291,15 @@ def _cluster_db(link_txs=2, b_ev="eoa_spender_pull", w2=None):
     # A is drainer code (an owner-gated puller): since policy.py a split pull of opaque code alone is only T3
     c.execute("INSERT INTO codes VALUES('eth',?,'0xa1',900,'ska1','[]')", (A,))
     add_evidence(c, "eth", A, "bytecode", tx_hash(3), 1, 1_800_000_000, dict(owner_gated_puller=True, size=900))
-    c.execute("INSERT INTO payouts VALUES('eth',?,?,'operator',0.1,1)", (A, W))
+    c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'operator',0.1,1)", (A, W))
     if b_ev == "eoa_spender_pull":
         add_evidence(c, "eth", B, b_ev, tx_hash(2), 1, 1_800_000_000, dict(victim=V(9), recipient=W, token=USDT))
     else:
         add_evidence(c, "eth", B, "bytecode", tx_hash(2), 1, 1_800_000_000, dict(redflags=["Claim()"]))
-    c.execute("INSERT INTO payouts VALUES('eth',?,?,'collector',NULL,?)", (B, W, link_txs))
+    c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'collector',NULL,?)", (B, W, link_txs))
     if w2:
-        c.execute("INSERT INTO payouts VALUES('eth',?,?,'operator',0.1,1)", (A, w2))
-        c.execute("INSERT INTO payouts VALUES('eth',?,?,'collector',NULL,1)", (B, w2))
+        c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'operator',0.1,1)", (A, w2))
+        c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'collector',NULL,1)", (B, w2))
     c.commit()
     return c, {r["address"]: r for r in rollup.rollup(c, SeedSet(), {})}
 

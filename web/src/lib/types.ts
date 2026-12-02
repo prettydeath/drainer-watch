@@ -19,7 +19,11 @@ export interface ChainInfo {
   note?: string
 }
 
-export interface Payout { wallet: string; role: string; share: number | null; txs: number | null }
+export interface Payout {
+  wallet: string; role: string; share: number | null; txs: number | null
+  affiliate_txs?: number; operator_txs?: number      // both present when the wallet took both sides in different splits
+  kind?: 'custodial_deposit' | 'energy_payment'; service?: string
+}
 
 export interface Deployer {
   address: string | null
@@ -178,6 +182,8 @@ export interface WalletInflow { tx: string; ts: string; victim: string; drainer:
 export interface WalletOutflow { counterparty: string; kind: string; entity: string | null; category: string | null; tx: string | null; tx_in: string | null; ts: string; amount: string | null; symbol: string | null; usd: number | null; confidence: string | null }
 export interface WalletAgg {
   roles: string[]
+  /** payout-wallet shape (backend payclass.py): custodial deposit address / energy-rental payment address */
+  kind?: 'custodial_deposit' | 'energy_payment'; service?: string | null
   drainers: WalletDrainer[]
   inflows: WalletInflow[]
   outflows_known: WalletOutflow[]
@@ -340,6 +346,9 @@ export interface DataJson {
   /** absent in data.json produced before the freezable check existed */
   freezable?: Freezable[]
   freezable_total?: Record<string, number>
+  /** custodial deposit addresses among payout wallets of T1/T2 subjects: a request to the service, not a freeze */
+  service_requests?: { chain: string; address: string; service: string | null; sink: string | null; drainer_tier: string;
+    drainers: { drainer: string; tier: string; role: string }[] }[]
   /** USD still pullable through open approvals, all subjects */
   exposure_total_usd?: number | null
   wallets?: Record<string, WalletAgg>

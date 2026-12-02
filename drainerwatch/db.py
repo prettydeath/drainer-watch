@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS payouts (
     PRIMARY KEY (chain, drainer, wallet)
 );
 CREATE INDEX IF NOT EXISTS ix_payouts_wallet ON payouts(chain, wallet);
+-- payout wallet shape (payclass.py): kind custodial_deposit | energy_payment | none; sink = where its withdrawals go;
+-- service = our own label of the sink (labels table), never a third-party attribution
+CREATE TABLE IF NOT EXISTS payout_class (
+    chain TEXT NOT NULL, address TEXT NOT NULL, kind TEXT NOT NULL, sink TEXT, service TEXT, detail TEXT, checked_at INTEGER,
+    PRIMARY KEY (chain, address)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS approvals (
     chain TEXT NOT NULL, owner TEXT NOT NULL, spender TEXT NOT NULL, token TEXT, tx TEXT NOT NULL, block INTEGER,
     ts INTEGER, UNIQUE (chain, owner, spender, token, tx)
@@ -252,13 +258,89 @@ def connect(path=None):
                 "ALTER TABLE scan_harvest ADD COLUMN malicious INTEGER",     # urlscan verdicts.overall.malicious of the harvested scan (0|1)
                 "ALTER TABLE scan_harvest ADD COLUMN vscore INTEGER",        # urlscan verdicts.overall.score
                 "ALTER TABLE scan_harvest ADD COLUMN web3 INTEGER",          # the scan has requests to a wallet-connect host (0|1)
-                "ALTER TABLE domain_links ADD COLUMN src TEXT"):           # NULL = address on the urlscan page; 'chainabuse' = in a report
+                "ALTER TABLE domain_links ADD COLUMN src TEXT",            # NULL = address on the urlscan page; 'chainabuse' = in a report
+                "ALTER TABLE payouts ADD COLUMN affiliate_txs INTEGER DEFAULT 0",   # splits in which the wallet took the larger share
+                "ALTER TABLE payouts ADD COLUMN operator_txs INTEGER DEFAULT 0"):   # ... the smaller share
         try:
             conn.execute(ddl)
         except sqlite3.OperationalError:
             pass
+    repair_payout_roles(conn)
     conn.commit()
     return conn
+
+
+# split recipients: affiliate = larger share of one split, operator = the smaller one(s); split = a split payout whose
+# side is not known (rows written before roles were kept per split, with no split evidence left and a mixed share)
+SPLIT_ROLES = ("affiliate", "operator", "split")
+PULL_RECIPIENT_EVIDENCE = ("kit_pull", "eoa_spender_pull", "tron_eoa_pull", "tron_contract_pull")
+_SPLIT_FROM_SHARE = (0.6, 0.4)     # every split detector gives the larger share >= 0.60, so the others are <= 0.40
+
+
+def repair_payout_roles(conn):
+    """One-off (meta payout_roles_v2). Until 2026-12-02 update_payouts re-ranked every affiliate / operator row of a
+    drainer together (only the largest share stayed affiliate), so most per-split affiliates were stored as operators.
+    Roles are re-derived per row: (1) from the stored split evidence (split_pull / split_xtx recipients carry the role of
+    their own split): majority role, counters affiliate_txs / operator_txs; (2) without such evidence (retention pruned
+    it) from the stored share, which is the mean over the wallet's splits: >= 0.60 only ever the larger share
+    (affiliate), <= 0.40 only ever the smaller (operator); (3) anything else is marked `split` (side unknown), never
+    guessed. Also removes the double count of a pull leg that a split then recorded again (kit pull + split of one tx).
+    Returns the number of rows whose role changed."""
+    if meta_get(conn, "payout_roles_v2"):
+        return 0
+    from collections import defaultdict
+    rows = conn.execute("SELECT chain,drainer,wallet,role,share,txs FROM payouts WHERE role IN ('affiliate','operator')").fetchall()
+    if not rows:
+        meta_set(conn, "payout_roles_v2", "1")
+        return 0
+    obs = defaultdict(lambda: [0, 0])           # (chain, drainer, wallet) -> [affiliate splits, operator splits]
+    split_txs = defaultdict(set)                # (chain, drainer, wallet) -> txs of its splits
+    for r in conn.execute("SELECT chain,address,tx,detail FROM evidence WHERE type IN ('split_pull','split_xtx')"):
+        try:
+            d = json.loads(r["detail"] or "{}")
+        except ValueError:
+            continue
+        if d.get("spoof"):
+            continue                            # spoofed token: payouts were never written for it
+        txs = set(d.get("txs") or [r["tx"]])
+        for x in d.get("recipients") or []:
+            k = (r["chain"], r["address"], x.get("wallet"))
+            if x.get("role") == "affiliate":
+                obs[k][0] += 1
+            elif x.get("role") == "operator":
+                obs[k][1] += 1
+            split_txs[k] |= txs
+    dup = defaultdict(int)                      # pull legs counted twice (as collector, then again by the split)
+    if split_txs:
+        for r in conn.execute("SELECT chain,address,tx,detail FROM evidence WHERE type IN (%s)"
+                              % ",".join("?" * len(PULL_RECIPIENT_EVIDENCE)), PULL_RECIPIENT_EVIDENCE):
+            try:
+                w = json.loads(r["detail"] or "{}").get("recipient")
+            except ValueError:
+                continue
+            k = (r["chain"], r["address"], w)
+            if w and r["tx"] in split_txs.get(k, ()):
+                dup[k] += 1
+    changed = 0
+    for r in rows:
+        k = (r["chain"], r["drainer"], r["wallet"])
+        a, o = obs.get(k, (0, 0))
+        if a or o:
+            role = "affiliate" if a > o else "operator" if o > a else ("affiliate" if (r["share"] or 0) >= 0.5 else "operator")
+        else:
+            s = r["share"]
+            if s is not None and s >= _SPLIT_FROM_SHARE[0] - 1e-9:
+                role, a = "affiliate", 1
+            elif s is not None and s <= _SPLIT_FROM_SHARE[1] + 1e-9:
+                role, o = "operator", 1
+            else:
+                role = "split"
+        txs = max(1, (r["txs"] or 0) - dup.get(k, 0), a + o)
+        changed += role != r["role"]
+        conn.execute("UPDATE payouts SET role=?, affiliate_txs=?, operator_txs=?, txs=? WHERE chain=? AND drainer=? AND wallet=?",
+                     (role, a, o, txs, *k))
+    meta_set(conn, "payout_roles_v2", str(changed))
+    return changed
 
 
 def meta_get(conn, k, default=None):

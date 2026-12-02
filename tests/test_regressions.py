@@ -53,7 +53,7 @@ def d4_setup(tier, code_for_wallet="0x"):
     ctx = make_ctx(FakeRpc(codes={x: CODE, wallet: code_for_wallet}), seeds=seeds)
     ctx.conn.execute("INSERT INTO contracts(chain,address,tier,score,last_seen) VALUES('eth',?,?,50,'2026-01-01T00:00:00Z')",
                      (DRAINER, tier))
-    ctx.conn.execute("INSERT INTO payouts VALUES('eth',?,?,'operator',0.2,1)", (DRAINER, wallet))
+    ctx.conn.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'operator',0.2,1)", (DRAINER, wallet))
     scan.refresh_known(ctx)
     for i in (1, 2):
         scan.process_chunk(ctx, 100 + i, 100 + i, [transfer_log(tx_hash(i), TOKEN, x, wallet, 5, block=100 + i)])

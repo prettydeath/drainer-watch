@@ -268,10 +268,25 @@ def build_payload(conn, now=None):
                       contract_name=r["contract_name"]) for r in prow[:MAX_POISONING]]
     crow = crow[:MAX_CONTRACTS]
 
+    from .payclass import load as payout_kinds
+    kinds = payout_kinds(conn)
+    pcols = {r[1] for r in conn.execute("PRAGMA table_info(payouts)")}
+    split_cols = ",affiliate_txs,operator_txs" if "affiliate_txs" in pcols else ""
     pay = defaultdict(list)
-    for r in conn.execute("SELECT chain,drainer,wallet,role,share,txs FROM payouts ORDER BY share DESC"):
-        pay[(r["chain"], r["drainer"])].append(dict(wallet=r["wallet"], role=r["role"], share=round(r["share"] or 0, 4),
-                                                    txs=r["txs"]))
+    tiered = {(r["chain"], r["address"]) for r in conn.execute("SELECT chain,address FROM contracts WHERE tier IS NOT NULL")}
+    by_wallet = defaultdict(lambda: defaultdict(set))       # W12 subjects: role -> flagged drainers paying the wallet
+    for r in conn.execute("SELECT chain,drainer,wallet,role,share,txs" + split_cols + " FROM payouts ORDER BY share DESC"):
+        p = dict(wallet=r["wallet"], role=r["role"], share=round(r["share"] or 0, 4), txs=r["txs"])
+        if split_cols and r["affiliate_txs"] and r["operator_txs"]:      # mixed: both counts, the role is the majority
+            p["affiliate_txs"], p["operator_txs"] = r["affiliate_txs"], r["operator_txs"]
+        kd = kinds.get((r["chain"], r["wallet"]))
+        if kd:
+            p["kind"] = kd["kind"]
+            if kd["service"]:
+                p["service"] = kd["service"]
+        pay[(r["chain"], r["drainer"])].append(p)
+        if (r["chain"], r["drainer"]) in tiered:
+            by_wallet[(r["chain"], r["wallet"])][r["role"]].add(r["drainer"])
     ev = defaultdict(list)
     shown = {(r["chain"], r["address"]) for r in crow}
     for r in conn.execute("SELECT chain,address,type,tx,ts,detail FROM evidence ORDER BY ts DESC"):
@@ -279,6 +294,11 @@ def build_payload(conn, now=None):
         if k in shown and len(ev[k]) < MAX_EVIDENCE:
             ev[k].append(dict(type=r["type"], tx=r["tx"], ts=iso(r["ts"]) or "", detail=describe(
                 r["type"], json.loads(r["detail"] or "{}"))))
+    for r in crow:                     # W12: which role the wallet had with each drainer (first evidence row)
+        k = (r["chain"], r["address"])
+        if "operator_wallet" in (r["labels"] or "") and k in by_wallet:
+            ev[k].insert(0, dict(type="payout_roles", tx=None, ts=r["last_seen"] or "",
+                                 detail=payout_roles_text(by_wallet[k], kinds.get(k))))
     dep = {(r["chain"], r["address"]): dict(r) for r in conn.execute("SELECT * FROM contract_deployer")}
     info = {(r["chain"], r["address"]): dict(r) for r in conn.execute("SELECT * FROM deployer_info")}
     labels = {(r["chain"], r["address"]): r["entity"] for r in conn.execute("SELECT chain,address,entity FROM labels")}
@@ -441,10 +461,33 @@ def build_payload(conn, now=None):
     for c in contracts:
         if (c["chain"], c["address"]) in doms_by_case:
             c["domains"] = doms_by_case[(c["chain"], c["address"])]
+    service_requests = freeze.service_requests(conn)
     return dict(generated_at=iso(now), chains=chains, totals=totals, contracts=contracts, poisoning=poisoning,
                 drains=drains, operators=ops[:200], domains=doms, domains_total=doms_total,
                 families=families, deployers=deployers, vasps=vasps, daily=days, clusters=clusters,
-                freezable=frz, freezable_total=frz_total, exposure_total_usd=exposure_total, wallets=wl)
+                freezable=frz, freezable_total=frz_total, service_requests=service_requests,
+                exposure_total_usd=exposure_total, wallets=wl)
+
+
+PAYOUT_ROLE_ORDER = ("affiliate", "operator", "split", "collector", "customer", "receiver", "kit_fee", "kit_wallet",
+                     "funder")
+
+
+def payout_roles_text(roles, kind=None):
+    """'Payout wallet of 3 flagged drainers: affiliate 2 / operator 0 / collector 1' (+ custodial / energy note).
+    roles: {role: {drainer}} over the flagged drainers paying the wallet."""
+    n = len(set().union(*roles.values())) if roles else 0
+    parts = [f"affiliate {len(roles.get('affiliate', ()))}", f"operator {len(roles.get('operator', ()))}",
+             f"collector {len(roles.get('collector', ()))}"]
+    parts += [f"{r.replace('_', ' ')} {len(roles[r])}" for r in PAYOUT_ROLE_ORDER[2:] if r != "collector" and roles.get(r)]
+    parts += [f"{r.replace('_', ' ')} {len(v)}" for r, v in sorted(roles.items()) if r not in PAYOUT_ROLE_ORDER and v]
+    text = f"Payout wallet of {n} flagged drainers: " + " / ".join(parts)
+    if kind and kind["kind"] == "custodial_deposit":
+        text += ("; deposit address at a custodial service" + (f" ({kind['service']})" if kind["service"] else "")
+                 + ": a request to the service identifies the account")
+    elif kind and kind["kind"] == "energy_payment":
+        text += "; payment address of an energy-rental service: the service owner received the payouts"
+    return text
 
 
 def parse(s):

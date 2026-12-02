@@ -101,9 +101,17 @@ function StillExposed({ c }: { c: Case }) {
 function Freeze({ c, model }: { c: Case; model: Model }) {
   if (!model.freezable) return <p className="muted">{t('cs.notComputed')}</p>
   const g = model.freezeByCase.get(c.key)
-  if (!g || !g.rows.length) return <p className="muted">{t('cs.noFreeze')}</p>
+  const req = c.payouts.filter(p => p.kind === 'custodial_deposit')
+  const requests = req.map(p => (
+    <li key={'r' + p.wallet}>
+      <Addr value={p.wallet} chain={c.chain} link /> <WalletLink chain={c.chain} address={p.wallet} />
+      <span className="muted small">{t('cs.requestService', { svc: p.service ? ' (' + p.service + ')' : '' })}</span>
+    </li>
+  ))
+  if (!g || !g.rows.length) return requests.length ? <><p className="muted">{t('cs.noFreeze')}</p><ul className="links">{requests}</ul></> : <p className="muted">{t('cs.noFreeze')}</p>
   return (
     <ul className="links">
+      {requests}
       {g.rows.map((f, i) => (
         <li key={i}>
           <Addr value={f.address} chain={f.chain} link /> <WalletLink chain={f.chain} address={f.address} />
@@ -187,7 +195,7 @@ export default function CaseSpread({ c, model, onClose, onOpen }: { c: Case; mod
   const subj: [string, string | null][] = [
     self,
     ...(c.isWallet ? [] : [[t('cs.Deployer'), c.deployer.address] as [string, string | null]]),
-    ...c.payouts.map(p => [roleInfo(p.role)[0] + (p.share ? ' ' + Math.round(p.share * 100) + '%' : ''), p.wallet] as [string, string]),
+    ...c.payouts.map(p => [roleInfo(p.role)[0] + (p.share ? ' ' + Math.round(p.share * 100) + '%' : '') + (p.kind ? ', ' + labelInfo(p.kind)[0].toLowerCase() + (p.service ? ' (' + p.service + ')' : '') : ''), p.wallet] as [string, string]),
     ...[...new Set(c.vasp_links.filter(v => v.kind === 'deposit_sweep').map(v => (v.entity || t('cs.Exchange')) + '|' + v.counterparty))]
       .map(s => [t('cs.deposit', { entity: s.split('|')[0] }), s.split('|')[1]] as [string, string]),
   ]
@@ -250,7 +258,7 @@ export default function CaseSpread({ c, model, onClose, onOpen }: { c: Case; mod
             <section className="page right">
               <h4 style={{ marginTop: 0 }}>{t('cs.evidence')}</h4>
               {c.evidence.length ? (
-                <ol className="exhibits">{c.evidence.map((e, i) => <li key={i}><b>{labelInfo(e.type)[0]}</b>, {fmtStamp(e.ts)}. <Tx chain={c.chain} tx={e.tx}>{t('cs.transactionCap')}</Tx><p>{trDetail(e.detail)}</p></li>)}</ol>
+                <ol className="exhibits">{c.evidence.map((e, i) => <li key={i}><b>{labelInfo(e.type)[0]}</b>, {fmtStamp(e.ts)}. {e.tx ? <Tx chain={c.chain} tx={e.tx}>{t('cs.transactionCap')}</Tx> : null}<p>{trDetail(e.detail)}</p></li>)}</ol>
               ) : <p className="muted">{t('cs.noEvidence')}</p>}
               <h4>{t('cs.latest')}</h4>
               {recent.length ? (

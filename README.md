@@ -126,7 +126,8 @@ Freezable balances, open approvals, deployers, exchange links and the scanner's 
 
 ## Limits
 
-* Ratings are leads for investigation. Payout roles (operator, affiliate) and probable deposit addresses are inferred.
+* Ratings are leads for investigation. Payout roles (operator, affiliate: the smaller / larger share of each split) and probable deposit addresses are inferred.
+* TRON payout wallets that are per-user deposit addresses at a custodial service (every withdrawal swept to one large service wallet) are marked `custodial_deposit`, energy-rental payment addresses `energy_payment`. Both stay subjects with their tier: a request to the service identifies the account. Services are named only from the project's own labels.
 * No traces: internal transactions and contracts created by factories are mostly invisible, so drains of native coins
   are under-counted.
 * Public RPC has gaps. When a chain falls far behind, the scanner jumps to the head and keeps the skipped blocks as gaps. Each run backfills the newest

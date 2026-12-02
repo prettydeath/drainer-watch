@@ -413,7 +413,7 @@ footer p{margin:4px 0}
       <li>No traces. Everything comes from logs and top-level transactions, so internal (factory) creations and native-coin internal splits are invisible and native drains are under-counted.</li>
       <li>Only ERC-20 transfers are analysed; NFT transfers are ignored.</li>
       <li>USD is known for stablecoins, wrapped and native coins only. Other tokens show the amount without a price, and appear as short pale ticks in the seismograph.</li>
-      <li>Operator and affiliate roles are inferred from share sizes; deposit-address links are a 72-hour forward heuristic with medium confidence.</li>
+      <li>Operator and affiliate roles are inferred from share sizes within each split (larger share = affiliate); deposit-address links are a 72-hour forward heuristic with medium confidence.</li>
       <li>TRON is read from a full node (TronGrid or publicnode) block by block (every transaction with its type, signer, call data and fee limit, plus the TRC-20 logs). Its rules: pulls through drainer-kit or owner-gated puller contracts, splits across transactions, kit approval amounts and fee limits, gas pre-funding before an approval, payable bait calls, account permission takeovers, fixed fees after pulls, and zero-value poisoning (shown at Suspicious only).</li>
       <li>Scanning is head-first: when a run falls more than one run's worth of blocks behind, the skipped range is recorded and shown next to the chain as "not scanned" instead of being silently dropped.</li>
       <li>Deployers are never guessed: when the creation is not visible and Etherscan has no answer the deployer is shown as unknown.</li>
@@ -479,7 +479,7 @@ function clear(n){ while(n.firstChild) n.removeChild(n.firstChild); }
 /* ---------- vocabularies ---------- */
 const TIERS = {
   T1:['Confirmed','Own proof: a drainer-kit fingerprint (kit function names, kit approval amounts, kit pulls, a known seed with activity) or drainer code (a tiny owner-only contract that pulls other wallets\' tokens) seen pulling from a victim.'],
-  T2:['Likely','Drainer-shaped behaviour without full proof: fee-grid splits by a small contract, owner-collector pulls, operator wallets of several drainers, permission-hijack crews sharing a collector, approval scams that pass the victim-harm test.'],
+  T2:['Likely','Drainer-shaped behaviour without full proof: fee-grid splits by a small contract, owner-collector pulls, payout wallets of several drainers, permission-hijack crews sharing a collector, approval scams that pass the victim-harm test.'],
   T3:['Suspicious','A lead only: signals that the precision audit found mostly on legitimate services (plain split pulls, multi-victim pulls, deposit sweeps, cross-chain twins), known service code, or service-shaped money flows.']
 };
 // labels (contracts[].labels) and evidence types (evidence[].type): human name + one-line explanation
@@ -576,8 +576,11 @@ const LABELS = {
   eip7702_batch:['Mass EIP-7702 delegation','More than five accounts delegated to this contract in one transaction: many keys used at once.'],
   eip7702_chain0:['Replayable 7702 delegation','An authorization to this delegate used chainId 0, valid on every chain.'],
   share_grid:['Kit split share','The split matches a documented drainer-kit share (70, 80, 85 or 90%). Raises the score only.'],
-  operator_wallet:['Operator wallet','Received payouts from two or more flagged drainers.'],
-  operator_wallet_multi:['Operator wallet of 3+ drainers','Received payouts from three or more drainers that are flagged Confirmed / Likely on their own evidence.'],
+  operator_wallet:['Payout wallet of several drainers','Received payouts from two or more flagged drainers, as affiliate, operator or collector (the role breakdown is in the evidence).'],
+  operator_wallet_multi:['Payout wallet of 3+ drainers','Received payouts from three or more drainers that are flagged Confirmed / Likely on their own evidence, as affiliate, operator or collector.'],
+  payout_roles:['Roles as payout wallet','How many flagged drainers paid this wallet as affiliate (larger split share), operator (smaller share) or collector.'],
+  custodial_deposit:['Custodial deposit address','Deposit address at a custodial service: nearly all it received was swept to one large service wallet. A request to the service identifies the account; it holds no balance to freeze. Does not change the tier.'],
+  energy_payment:['Energy-rental payment address','Payment address of an energy-rental service: many small identical payments, each followed by an energy delegation to the payer. The service owner received the affiliate share. Does not change the tier.'],
   serial_deployer:['Serial deployer','Deployed two or more flagged contracts.'],
   serial_deployer_multi:['Serial deployer, 3+ confirmed or likely','Deployed three or more contracts flagged Confirmed / Likely on their own evidence.'],
   fake_call:['Fake-function payment','A victim paid a no-argument "SecurityUpdate" / "Claim"-style call that lands in a plain wallet: the method name is a disguise.'],
@@ -655,6 +658,7 @@ const FAMILIES = {
 const ROLES = {
   affiliate:['Affiliate','The larger share of a split pull, usually the customer who ran the phishing site. Inferred from share size.'],
   operator:['Operator','The smaller share of a split pull, usually the kit operator\'s fee. Inferred from share size.'],
+  split:['Split payout','Received a share of a split pull; whether the larger (affiliate) or smaller (operator) share is not known for this older record.'],
   customer:['Customer','Kit customer payout wallet: the bait function argument or the withdraw caller. No share observed.'],
   collector:['Collector','Received tokens pulled by a wallet-to-wallet pull or an owner-collector. No share observed.'],
   worker:['Worker','One-shot wallet or MS_NEW keeper doing pulls for this hub.'],
@@ -673,7 +677,7 @@ const TIER_RANK = {T1:1, T2:2, T3:3};
 const labelInfo = l => LABELS[l] || [str(l).replace(/_/g, ' '), 'Detector label.'];
 const famInfo = f => FAMILIES[f] || (/^f_[0-9a-f]+$/i.test(str(f)) ? ['Code family ' + f, 'Contracts sharing one opcode skeleton or function set.'] : [str(f), 'Family.']);
 const roleInfo = r => ROLES[r] || [str(r || 'unknown'), 'Payout role.'];
-const isSplit = r => r === 'operator' || r === 'affiliate';
+const isSplit = r => r === 'operator' || r === 'affiliate' || r === 'split';
 const chainName = c => CHAIN_NAME[c] || str(c).toUpperCase();
 
 /* ---------- data ---------- */
@@ -1227,7 +1231,7 @@ function openCase(chain, address, fromHash){
     el('div', {class:'h'}, el('span', {class:'name', text: labelInfo(e.type)[0]}), el('span', {class:'when', title: dt(e.ts), text: dt(e.ts)})),
     el('div', {class:'exp', text: labelInfo(e.type)[1]}),
     el('div', {class:'det', text: str(e.detail)}),
-    el('div', {class:'note'}, 'Proof: ', txL(c.chain, e.tx)))));
+    e.tx ? el('div', {class:'note'}, 'Proof: ', txL(c.chain, e.tx)) : null)));
   b.appendChild(sec('Evidence', c.labels.length ? [el('h4', {class:'sub', text:'Why it was flagged'}), labelsUl] : null, c.evidence.length ? el('h4', {class:'sub', text:'Transactions'}) : null, c.evidence.length ? evl : noneP('No evidence rows were exported for this address.'),
     c.evidence.length >= 20 ? noneP('Showing the latest 20 evidence rows.') : null));
 
@@ -1237,7 +1241,7 @@ function openCase(chain, address, fromHash){
   if(sp.length){
     const bar = el('div', {class:'split', role:'img', 'aria-label':'Split: ' + sp.map(p => roleInfo(p.role)[0] + ' ' + pct(p.share)).join(', ')});
     sp.forEach(p => { const i = el('i', {title: roleInfo(p.role)[0] + ' ' + p.wallet, text: num(p.share) >= .08 ? pct(p.share) : ''}); i.style.width = Math.max(1.5, num(p.share) * 100) + '%'; bar.appendChild(i); });
-    ms.push(bar, el('p', {class:'note', text:'Inferred from transfer shares: the larger share is labelled affiliate, the rest operator.'}));
+    ms.push(bar, el('p', {class:'note', text:'Inferred from transfer shares within each split: the larger share is labelled affiliate, the rest operator.'}));
     ms.push(mini(['Role', 'Wallet', {t:'Share', num:true}, {t:'Txs', num:true}], sp.map(p => el('tr', null,
       el('td', null, el('span', {class:'chip role', title: roleInfo(p.role)[1], text: roleInfo(p.role)[0]})), el('td', null, addrL(c.chain, p.wallet), ' ', copyBtn(p.wallet)),
       el('td', {class:'num', text: pct(p.share)}), el('td', {class:'num', text: fmtN(p.txs)}))), ''));

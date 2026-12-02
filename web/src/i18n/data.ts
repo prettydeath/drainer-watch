@@ -65,7 +65,15 @@ export const DETAIL_UK: Rule[] = [
     (_, sels, k, rest) => `тривожні селектори ${sels}; відбиток селекторів набору ${k}` + (rest ? '; ' + trDetail(rest.slice(2)) : '')],
   [R('MS bait variant (\\S+)'), (_, v) => `варіант приманки MS ${v}`],
   [R('exact runtime of the kit public contract (\\S+)'), (_, k) => `точний runtime публічного контракту набору ${k}`],
+  [R('Payout wallet of (\\d+) flagged drainers: ([^;]+?)(; deposit address at a custodial service(?: \\((.+)\\))?: a request to the service identifies the account)?(; payment address of an energy-rental service: the service owner received the payouts)?'),
+    (_, n, parts, cust, svc, energy) => `гаманець виплат позначених дрейнерів (${n}): ${trRoles(parts)}` +
+      (cust ? `; депозитна адреса в кастодіальному сервісі${svc ? ` (${svc})` : ''}: запит до сервісу ідентифікує акаунт` : '') +
+      (energy ? '; адреса оплати сервісу оренди енергії: виплати отримав власник сервісу' : '')],
 ]
+
+const ROLE_UK: Record<string, string> = { affiliate: 'афіліат', operator: 'оператор', collector: 'збирач', split: 'частка розподілу',
+  customer: 'клієнт', receiver: 'отримувач', 'kit fee': 'комісія набору', 'kit wallet': 'гаманець набору', funder: 'фінансувальник' }
+const trRoles = (s: string) => s.split(' / ').map(p => p.replace(/^(.+) (\d+)$/, (_m, r: string, n: string) => `${ROLE_UK[r] || r} ${n}`)).join(' / ')
 
 const trSplit = (s: string) => s.replace(/\((affiliate|operator|customer|collector)\)/g, (_m, r: string) =>
   '(' + ({ affiliate: 'афіліат', operator: 'оператор', customer: 'клієнт', collector: 'збирач' } as Record<string, string>)[r] + ')')

@@ -30,9 +30,9 @@ def _db():
     for addr, tier in ((d, "T1"), (d3, "T3")):
         c.execute("INSERT INTO contracts(chain,address,tier,score,source,labels,last_seen) VALUES('eth',?,?,50,'detector',?,?)",
                   (addr, tier, json.dumps(["split_pull"]), "2026-11-24T00:00:00Z"))
-    c.execute("INSERT INTO payouts VALUES('eth',?,?,'operator',0.2,1)", (d, op))
-    c.execute("INSERT INTO payouts VALUES('eth',?,?,'affiliate',0.8,1)", (d, aff))
-    c.execute("INSERT INTO payouts VALUES('eth',?,?,'operator',0.2,1)", (d3, a(0x33)))     # T3 subject: not checked
+    c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'operator',0.2,1)", (d, op))
+    c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'affiliate',0.8,1)", (d, aff))
+    c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'operator',0.2,1)", (d3, a(0x33)))     # T3 subject: not checked
     c.commit()
     return c, d, op, aff
 

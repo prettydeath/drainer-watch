@@ -364,7 +364,7 @@ def _db(n_drainers, ev_type="deploy_drain", wallet=a(0x77)):
         d = a(0xD000 + i)
         add_evidence(c, "eth", d, ev_type, tx_hash(200 + i), 1, 1_800_000_000, dict(victims=[V(i)], via="toplevel",
                                                                                    deployer=a(0xDEB)))
-        c.execute("INSERT INTO payouts VALUES('eth',?,?,'collector',NULL,1)", (d, wallet))
+        c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'collector',NULL,1)", (d, wallet))
         c.execute("INSERT INTO creations VALUES('eth',?,?,?,1,1)", (d, a(0xDEB), tx_hash(200 + i)))
     c.commit()
     return {r["address"]: r for r in rollup.rollup(c, SeedSet(), {})}

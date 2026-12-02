@@ -37,7 +37,8 @@ G_DRAIN_TYPES = {"fake_call", "fake_call_contract", "router_sweep", "nft_bulk", 
 STATIC_LABELS = {"redflag_selectors", "family_match", "kit_signature", "owner_gated_puller", "wa_scam", "kit_exact",
                  "cross_chain", "cross_chain_t1", "eip7702_operator", "kit_public", "kit_vanity", "share_grid", "kept_share",
                  "oneshot_spender", "codehash_cluster", "full_balance_pull", "c2_config_intel", "tron_sweeper_kit",
-                 "lookalike_contract", "phish_deploy"}
+                 "lookalike_contract", "phish_deploy",
+                 "custodial_deposit", "energy_payment"}   # payout-wallet shape notes (payclass.py): never evidence
 # kit K-rules rules whose evidence type is also the label
 KIT_EVIDENCE_LABELS = ("owner_collect", "ms_deadline", "batch_approval_drain", "kit_router_swap", "kit_deposit",
                        "gen_back_transfer")
@@ -735,11 +736,15 @@ def _add_subject(rows, by_key, chain, addr, label_set, tier, codes, extra_victim
 
 
 def operator_wallets(conn, rows, labels, allow, codes):
-    """W12 fee / operator wallet: an address (not a known contract, not legitimate) recorded as payout wallet
+    """W12 payout wallet of several drainers (label key `operator_wallet` kept for compatibility: the wallet may be an
+    affiliate, an operator or a collector): an address (not a known contract, not legitimate) recorded as payout wallet
     (split share, customer, collector, receiver, kit fee) of >= 2 distinct flagged drainers -> `operator_wallet` (T3);
-    >= OPERATOR_WALLET_T2 drainers with their OWN behavioural T1/T2 -> `operator_wallet_multi` (T2). Mutates rows."""
+    >= OPERATOR_WALLET_T2 drainers with their OWN behavioural T1/T2 -> `operator_wallet_multi` (T2). A custodial
+    deposit / energy-payment wallet (payclass.py) gets that label too, with no effect on the tier. Mutates rows."""
     by_key = {(r["chain"], r["address"]): r for r in rows}
     per = defaultdict(set)
+    from . import payclass
+    kinds = payclass.load(conn)          # custodial deposit / energy payment: a note, never a tier change or a cap
     for p in conn.execute("SELECT chain,drainer,wallet,role FROM payouts WHERE role NOT IN ('deployer','worker','submitter')"):
         if (p["chain"], p["drainer"]) in by_key and p["wallet"] != p["drainer"]:
             per[(p["chain"], p["wallet"])].add(p["drainer"])
@@ -751,6 +756,8 @@ def operator_wallets(conn, rows, labels, allow, codes):
             continue
         strong = [d for d in drs if _own_strong(by_key[(chain, d)])]
         lb = {"operator_wallet"} | ({"operator_wallet_multi"} if len(strong) >= OPERATOR_WALLET_T2 else set())
+        if (chain, w) in kinds:
+            lb.add(kinds[(chain, w)]["kind"])
         _add_subject(rows, by_key, chain, w, lb, "T2" if "operator_wallet_multi" in lb else "T3", codes)
 
 

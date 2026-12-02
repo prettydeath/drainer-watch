@@ -116,8 +116,11 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
   to ≥2 distinct recipients, largest share in [0.60, 0.95]; then fetch tx: require tx.from != victim and
   tx.to not in ALLOWLIST (CoW GPv2Settlement, UniswapX reactors, 1inch v5/v6 routers, 0x settler(s),
   Uniswap Universal Router, Safe singletons/multisend — put the list in constants with sources noted).
-  drainer = tx.to; recipients -> payout wallets (role operator = smaller share, affiliate = larger share;
-  label "inferred" — this matches DaaS fee splits).
+  drainer = tx.to; recipients -> payout wallets (role operator = smaller share, affiliate = larger share
+  WITHIN THAT SPLIT; label "inferred" — this matches DaaS fee splits). Roles are never re-ranked across splits:
+  payouts.affiliate_txs / operator_txs count the splits per side, the published role is the majority (`split` =
+  side unknown for a pre-2026-12-02 row without split evidence and with a mixed share); txs counts each tx once per
+  wallet (a kit pull + the split of the same tx = 1).
 - D3 `multi_victim_pull`: tx.to (not allowlisted) caused Transfer from ≥3 distinct non-sender addresses
   within the rolling 24 h window (across runs, via db). Candidate generation: Transfer.from != tx.from
   requires tx lookup — limit lookups to txs whose Transfer.from had an Approval to the same tx.to seen in
@@ -163,7 +166,8 @@ Deps: `requests`, `pycryptodome` (keccak for selectors/topics). Python >=3.11.
   W3 `bait_forward` (Etherscan txlistinternal by tx hash, <= 30 per run, else balance delta; >= 95 % or a W11 grid share
   forwarded), W4 `token_spender_pull`, W5 `owner_takeover` (pending owner changes kept 1 h), W6 `safe_approval` /
   `safe_pull`, W7 `seaport_zero` / `nft_operator_pull`, W8a `eip7702_batch` (block pass), W8b `batch7702_approve`, W10
-  `poison_zero`, W11 `share_grid` / `kept_share` (score), W12 `operator_wallet`, W13 `serial_deployer` (new subject rows).
+  `poison_zero`, W11 `share_grid` / `kept_share` (score), W12 `operator_wallet` (displayed "Payout wallet of several drainers": affiliate, operator or
+  collector; the subject's first evidence row gives the role breakdown), W13 `serial_deployer` (new subject rows).
 - Tiers (`detectors.W_T2` / `W_T3`): one W rule never gives Confirmed; two different W rules, or W2 + independent behaviour with
   2+ victims, give Confirmed. Verified-source cap extends to deploy_drain, ghost_forward, bait_forward, token_spender_pull.
 
@@ -478,6 +482,9 @@ Ratings are stored as short codes in every `tier` / `drainer_tier` / `max_tier` 
                  "drainer": "0x…", "drainer_tier": "T1", "token": "0x…", "symbol": "USDT", "issuer": "Tether|Circle",
                  "balance": "5000.00", "usd": 5000.0, "already_frozen": false, "checked_at": 0}],
   "freezable_total": {"Tether": 5000.0},
+  "service_requests": [{"chain": "tron", "address": "T…", "service": "OKX (OKEx)|null", "sink": "T…", "drainer_tier": "T1",
+                        "drainers": [{"drainer": "T…", "tier": "T1", "role": "affiliate"}]}],
+                               // custodial deposit addresses (payclass.py): no freeze target, a request to the service
   "exposure_total_usd": 0.0,   // contracts[] also carry "open_allowances": [{"victim", "token", "symbol", "allowance":
                                // "unlimited"|raw, "victim_balance", "usd_at_risk", "pulled", "checked_at"}] and "pulled"
   "clusters": [{"cluster": "op_ab12cd34ef", "chain": "eth", "members": ["0x…"], "shared_wallets": ["0x…"],
