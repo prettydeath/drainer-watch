@@ -7,7 +7,8 @@ from collections import Counter
 from pathlib import Path
 
 from . import alerts, domains, enrich, exposure, famname, freeze, gaps, rollup, scan, seeds as seedmod
-from .constants import CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DEPSWEEP_BUDGET_SHARE, DNS_PER_RUN, DOMAINS_TIME_BOX, URLSCAN_PER_RUN, WA_LOCAL_DEFAULT
+from .constants import (CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DEPSWEEP_BUDGET_SHARE, DNS_PER_RUN, DOMAINS_TIME_BOX, FINISH_STEP_SHARE,
+                        URLSCAN_PER_RUN, WA_LOCAL_DEFAULT, WALK_BUDGET_SHARE)
 from .db import connect
 from .prices import Prices
 from .render import WEB_DIST, render_all
@@ -82,11 +83,14 @@ def scan_chains(conn, chains, max_blocks, budget_sec, source=None, t0=None, shar
     return stats, rpcs, sd, labels, prices
 
 
-def _ticker(t0):
-    """Log the time spent in each finish step (and the total so far)."""
+def _ticker(t0, conn=None):
+    """Log the time spent in each finish step (and the total so far); with `conn`, commit after each step, so a finish
+    killed at its hard timeout loses only the step it was in (and leaves a small rollback journal, not one of the run)."""
     last = [time.monotonic()]
 
     def tick(name):
+        if conn is not None:
+            conn.commit()
         now = time.monotonic()
         log.info("finish: %-16s %6.1f s (total %6.1f s)", name, now - last[0], now - t0)
         last[0] = now
@@ -95,12 +99,16 @@ def _ticker(t0):
 
 def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
     """Everything after the scan: roll-up, enrichment, freezable balances, exposure, alerts, render."""
-    tick = _ticker(t0)
+    tick = _ticker(t0, conn)
+
+    def box(cap, share=1.0, floor=0):
+        """Time box of a step: its own cap, but never more than `share` of the finish budget that is left."""
+        return max(floor, min(cap, share * (budget_sec - (time.monotonic() - t0))))
     try:                                                 # stored pulls of T1/T2 subjects: did the "victim" get value back?
         from . import tradeguard
         from .tokens import Tokens
         toks = {c: Tokens(conn, r, c) for c, r in rpcs.items()}
-        tradeguard.recheck(conn, rpcs, prices, tokens_of=toks.get)
+        tradeguard.recheck(conn, rpcs, prices, tokens_of=toks.get, time_box=box(tradeguard.RECHECK_TIME_BOX, FINISH_STEP_SHARE))
         tick("tradeguard")
     except Exception as e:  # noqa: BLE001 - best effort; rollup works with whatever verdicts are stored
         log.warning("tradeguard recheck failed: %s", redact(e))
@@ -110,7 +118,8 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
         es = enrich.Etherscan()
         enrich.resolve_deployers(conn, es, rpcs, labels)
         tick("resolve_deployers")
-        enrich.walk_payouts(conn, es, labels, prices, rpcs=rpcs)
+        enrich.walk_payouts(conn, es, labels, prices, rpcs=rpcs,      # its own call budgets + at most WALK_BUDGET_SHARE of the time left
+                            time_box=box(enrich.WALK_TIME_BOX, WALK_BUDGET_SHARE))
         tick("walk_payouts")
         enrich.cross_chain_check(conn, rpcs)
         tick("cross_chain_check")
@@ -119,7 +128,8 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
         enrich.victim_funding(conn, es, rows, labels)
         tick("victim_funding")
         from . import fpguard
-        fpguard.lookup_history(conn, es, rows)          # funders / deposit-address history of the largest pulls
+        fpguard.lookup_history(conn, es, rows,          # funders / deposit-address history of the largest pulls
+                               time_box=box(fpguard.FP_TIME_BOX, FINISH_STEP_SHARE))
         tick("fp history")
         from . import depsweep
         left = budget_sec - (time.monotonic() - t0)

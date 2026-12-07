@@ -41,6 +41,49 @@ def _has(conn, schema, table):
     return bool(conn.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE type='table' AND name=?", (table,)).fetchone())
 
 
+def _key(conn, schema, table, cols):
+    """Columns of a UNIQUE / PRIMARY KEY index of `table` that are all among `cols` (None if there is none)."""
+    for r in conn.execute(f"PRAGMA {schema}.index_list({table})").fetchall():
+        if not r[2]:                                    # r[2] = unique
+            continue
+        k = [x[2] for x in conn.execute(f"PRAGMA {schema}.index_info({r[1]})").fetchall()]
+        if k and None not in k and set(k) <= set(cols):
+            return k
+    return None
+
+
+def _same(a, b, cols, key):
+    """SQL condition: row `a` equals row `b` on every column (key columns by =, so the unique index is used)."""
+    return " AND ".join(f"{a}.{c} = {b}.{c}" if c in key else f"{a}.{c} IS {b}.{c}" for c in cols)
+
+
+def _sync(conn, src, t, cols, where="", args=()):
+    """Make main.t (rows matching `where`) equal to src.t (same rows): delete main rows that have no identical row in the
+    source, insert source rows that have no identical row in main. Same result as DELETE + INSERT of every row, but only
+    rows that changed are written, so a merge whose shard barely changed writes (and journals) almost nothing, and ids of
+    unchanged rows stay. Returns the rows written, or None when the table has no usable unique key."""
+    key = _key(conn, "main", t, cols)
+    if key is None:
+        return None
+    cl = ",".join(cols)
+    w_m = f"AND {where.format(t='m')}" if where else ""
+    w_x = f"AND {where.format(t='x')}" if where else ""
+    gone = conn.execute(f"DELETE FROM main.{t} WHERE rowid IN (SELECT m.rowid FROM main.{t} m WHERE 1=1 {w_m} AND NOT EXISTS "
+                        f"(SELECT 1 FROM {src}.{t} x WHERE {_same('x', 'm', cols, key)}))", args).rowcount
+    new = conn.execute(f"INSERT OR REPLACE INTO main.{t}({cl}) SELECT {cl} FROM {src}.{t} x WHERE 1=1 {w_x} AND NOT EXISTS "
+                       f"(SELECT 1 FROM main.{t} m WHERE {_same('m', 'x', cols, key)})", args).rowcount
+    return max(0, gone) + max(0, new)
+
+
+def _upsert(conn, src, t, cols, chain):
+    """INSERT OR REPLACE of the shard rows of `chain`, skipping rows main already holds unchanged."""
+    key = _key(conn, "main", t, cols)
+    cl = ",".join(cols)
+    skip = f" AND NOT EXISTS (SELECT 1 FROM main.{t} m WHERE {_same('m', 'x', cols, key)})" if key else ""
+    return conn.execute(f"INSERT OR REPLACE INTO main.{t}({cl}) SELECT {cl} FROM {src}.{t} x WHERE x.chain=?{skip}",
+                        (chain,)).rowcount
+
+
 def init_shard(conn, chain):
     """A shard started from a copy of the old single database keeps only its own chain (one-time migration)."""
     if meta_get(conn, "shard_chain") == chain:
@@ -115,20 +158,27 @@ def merge(conn, shard_paths):
                 if "chain" not in cols:
                     continue
                 cl = ",".join(cols)
-                if t in REPLACE_TABLES:
-                    conn.execute(f"DELETE FROM main.{t} WHERE chain=?", (chain,))
-                    cur = conn.execute(f"INSERT OR REPLACE INTO main.{t}({cl}) SELECT {cl} FROM s.{t} WHERE chain=?", (chain,))
+                if t in REPLACE_TABLES:          # only the rows that changed are written (see _sync)
+                    k = _sync(conn, "s", t, cols, "{t}.chain=?", (chain,))
+                    if k is None:
+                        conn.execute(f"DELETE FROM main.{t} WHERE chain=?", (chain,))
+                        k = conn.execute(f"INSERT OR REPLACE INTO main.{t}({cl}) SELECT {cl} FROM s.{t} WHERE chain=?",
+                                         (chain,)).rowcount
                 elif t in UPSERT_TABLES:
-                    cur = conn.execute(f"INSERT OR REPLACE INTO main.{t}({cl}) SELECT {cl} FROM s.{t} WHERE chain=?", (chain,))
+                    k = _upsert(conn, "s", t, cols, chain)
                 else:
-                    cur = conn.execute(f"INSERT OR IGNORE INTO main.{t}({cl}) SELECT {cl} FROM s.{t} WHERE chain=?", (chain,))
-                n += max(0, cur.rowcount)
+                    k = conn.execute(f"INSERT OR IGNORE INTO main.{t}({cl}) SELECT {cl} FROM s.{t} WHERE chain=?", (chain,)).rowcount
+                n += max(0, k)
             if chain == "tron":
                 for t in TRON_TABLES:
                     if _has(conn, "s", t):
-                        cols = ",".join(c for c in _cols(conn, "s", t) if c in set(_cols(conn, "main", t)))
-                        conn.execute(f"DELETE FROM main.{t}")
-                        n += max(0, conn.execute(f"INSERT INTO main.{t}({cols}) SELECT {cols} FROM s.{t}").rowcount)
+                        cols = [c for c in _cols(conn, "s", t) if c in set(_cols(conn, "main", t))]
+                        k = _sync(conn, "s", t, cols)
+                        if k is None:
+                            cl = ",".join(cols)
+                            conn.execute(f"DELETE FROM main.{t}")
+                            k = conn.execute(f"INSERT INTO main.{t}({cl}) SELECT {cl} FROM s.{t}").rowcount
+                        n += max(0, k)
             for pre in META_PREFIXES:
                 conn.execute("DELETE FROM main.meta WHERE k=?", (f"{pre}:{chain}",))
                 conn.execute("INSERT OR REPLACE INTO main.meta(k,v) SELECT k,v FROM s.meta WHERE k=?", (f"{pre}:{chain}",))
