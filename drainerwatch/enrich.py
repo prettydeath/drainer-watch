@@ -331,6 +331,26 @@ def pick_funder(deployer, normal, internal):
     return best
 
 
+FUNDER_PAGE = 20
+FUNDER_MAX_PAGES = 3
+
+
+def fetch_earliest_rows(es, chain, addr, action):
+    """Oldest-first txlist/txlistinternal rows of `addr`, up to FUNDER_MAX_PAGES pages; stops at the first page that
+    holds an incoming native transfer. No endblock cap: chain heads keep growing (BSC passed 100M blocks in 2026).
+    Returns None if the first call fails, else the rows collected so far."""
+    rows = None
+    for page in range(1, FUNDER_MAX_PAGES + 1):
+        got = es.call(chain, dict(address=addr, startblock=0, page=page, offset=FUNDER_PAGE, sort="asc",
+                                  module="account", action=action))
+        if got is None:
+            break
+        rows = (rows or []) + got
+        if len(got) < FUNDER_PAGE or pick_funder(addr, got, None):
+            break
+    return rows
+
+
 class NoArchive(RuntimeError):
     """The node refuses historical state (eth_getCode at an old block)."""
 
@@ -431,9 +451,8 @@ def resolve_deployers(conn, es, rpcs, labels, budget=MAX_DEPLOYER_LOOKUPS):
         "LIMIT ?" % EVM_SQL, (now - 86400, budget)).fetchall()
     for r in deps:
         chain, dep = r["chain"], r["deployer"]
-        base = dict(address=dep, startblock=0, endblock=99999999, page=1, offset=5, sort="asc")
-        normal = es.call(chain, dict(base, module="account", action="txlist"))
-        internal = es.call(chain, dict(base, module="account", action="txlistinternal")) if normal is not None else None
+        normal = fetch_earliest_rows(es, chain, dep, "txlist")
+        internal = fetch_earliest_rows(es, chain, dep, "txlistinternal") if normal is not None else None
         if normal is None and internal is None:
             continue    # API unavailable: retry on a later run
         f = pick_funder(dep, normal, internal)
@@ -461,7 +480,7 @@ def walk_payouts(conn, es, labels, prices, budget=MAX_WALK_CALLS):
         nonlocal used
         used += 1
         return es.call(chain, dict(module="account", action="tokentx", address=addr, page=1, offset=100, sort="desc",
-                                   startblock=0, endblock=99999999)) or []
+                                   startblock=0)) or []
 
     def rec(chain, subject, role, cp, kind, v, row, tx_in=None, conf="high"):
         dec = int(row.get("tokenDecimal") or 0) if str(row.get("tokenDecimal") or "").isdigit() else None

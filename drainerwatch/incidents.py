@@ -170,7 +170,7 @@ def build(conn, out_path, wa_path=None, target_seeds=60, per_seed=4, max_seeds_s
         if seeds_hit >= target_seeds or scanned >= max_seeds_scanned or time.monotonic() - t0 > budget_sec:
             break
         scanned += 1
-        base = dict(address=seed, startblock=startblock, endblock=99_999_999, page=1, offset=100, sort="desc")
+        base = dict(address=seed, startblock=startblock, page=1, offset=100, sort="desc")
         tt = es.call("eth", dict(base, module="account", action="tokentx")) or []
         tl = es.call("eth", dict(base, module="account", action="txlist")) or []
         cand = {}

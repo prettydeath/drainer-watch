@@ -726,14 +726,14 @@ function amt(a){
 }
 const parseT = s => { const t = Date.parse(s); return isNaN(t) ? null : t; };
 function ago(s, ref){
-  const t = parseT(s); if(t == null) return 'never';
+  const t = parseT(s); if(t == null) return '—';
   const d = Math.max(0, ((ref || Date.now()) - t) / 1000);
   if(d < 90) return 'just now';
   if(d < 3600) return Math.round(d / 60) + ' min ago';
   if(d < 86400 * 2) return Math.round(d / 3600) + ' h ago';
   return Math.round(d / 86400) + ' days ago';
 }
-const dt = s => s ? str(s).replace('T', ' ').replace('Z', ' UTC') : 'unknown';
+const dt = s => s ? str(s).replace('T', ' ').replace('Z', ' UTC') : '—';
 const mid = a => { a = str(a); return a.length > 18 ? a.slice(0, 8) + '…' + a.slice(-6) : a; };
 const plural = (n, one, many) => fmtN(n) + ' ' + (n === 1 ? one : (many || one + 's'));
 const pct = x => Math.round(num(x) * 100) + '%';

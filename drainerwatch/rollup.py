@@ -9,7 +9,7 @@ from .constants import (ALLOWLIST, CODEHASH_CLUSTER_MIN, INTEL_CSV, TRON_PULL_MU
                         OPERATOR_WALLET_T2, SERIAL_DEPLOYER_T2, TRON_PERM_T2, TRON_PREFUND_T2, VANITY_MIN_APPROVERS)
 from .detectors import assign_tier, score_of, window_hit
 from .seeds import load_allowlist
-from .util import iso, now_ts
+from .util import iso, now_ts, parse_iso
 
 ACTIVITY_TYPES = {"seed_activity", "split_pull", "pays_known_operator", "redflag_payable", "multi_victim_pull",
                   "eoa_spender_pull", "approval_fingerprint", "bait_payable", "bait_withdraw", "split_xtx",
@@ -575,11 +575,11 @@ def rollup(conn, seeds, labels, now=None):
             tier = "T3"                    # no source verification on this chain (our Etherscan plan): a one-victim split
             lb.add("unverified_split_capped")   # needs a kit fingerprint, a kit share (W11) or other behaviour for T2
         c = codes.get((chain, addr))
-        ts = p["ts"] or [now]
+        ts = p["ts"]                       # no drain timestamps: first/last stay unknown (carried over below)
         src = seeds.get(chain, addr)[1] if "seed" in lb else "detector"
         rows.append(dict(chain=chain, address=addr, tier=tier, score=score_of(lb, len(victims), usd, active),
                          source=src, family=p["fam"] or p["kit"] or ("ms_oneshot_spender" if "oneshot_spender" in lb else None),
-                         labels=sorted(lb), first=min(ts), last=max(ts),
+                         labels=sorted(lb), first=min(ts) if ts else None, last=max(ts) if ts else None,
                          victims=len(victims), drains=n_dr, usd=round(usd, 2),
                          code_hash=c["code_hash"] if c else None, size=c["size"] if c else None,
                          is_contract=(1 if c["size"] else 0) if c else None, skeleton=c["skeleton"] if c else None,
@@ -606,6 +606,7 @@ def rollup(conn, seeds, labels, now=None):
     clusters(conn, rows, labels, allow)
     g_post(conn, rows, per, labels)
     policy.apply(pctx, rows, final=True)  # again over tiers raised by twins / clusters / W12-13 (lower only)
+    carry_seen(conn, rows)
     conn.execute("DELETE FROM contracts")
     conn.executemany(
         "INSERT INTO contracts(chain,address,tier,score,source,family,labels,first_seen,last_seen,victims,drains,usd,"
@@ -617,6 +618,20 @@ def rollup(conn, seeds, labels, now=None):
           r.get("code_class")) for r in rows])
     conn.commit()
     return rows
+
+
+def carry_seen(conn, rows):
+    """A subject without drain timestamps (operator wallet, 0 drains) has no first/last of its own: keep the values of
+    the previous contracts row (the table is rebuilt on every pass) instead of stamping NOW; NULL if never known."""
+    prev = {(r["chain"], r["address"]): (r["first_seen"], r["last_seen"])
+            for r in conn.execute("SELECT chain,address,first_seen,last_seen FROM contracts")}
+    for r in rows:
+        if r["first"] is None or r["last"] is None:
+            pf, pl = prev.get((r["chain"], r["address"]), (None, None))
+            if r["first"] is None and pf:
+                r["first"] = parse_iso(pf)
+            if r["last"] is None and pl:
+                r["last"] = parse_iso(pl)
 
 
 def trade_cap(p, lb, funded_by_settlement=False):
@@ -727,7 +742,7 @@ def _add_subject(rows, by_key, chain, addr, label_set, tier, codes, extra_victim
         return
     c = codes.get((chain, addr))
     r = dict(chain=chain, address=addr, tier=tier, score=score_of(label_set, extra_victims, 0, True), source="detector",
-             family=None, labels=sorted(label_set), first=now_ts(), last=now_ts(), victims=extra_victims, drains=0,
+             family=None, labels=sorted(label_set), first=None, last=None, victims=extra_victims, drains=0,
              usd=0.0, code_hash=c["code_hash"] if c else None, size=c["size"] if c else None,
              is_contract=(1 if c["size"] else 0) if c else None, skeleton=c["skeleton"] if c else None, verified=None,
              contract_name=None)
