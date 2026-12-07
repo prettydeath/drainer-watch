@@ -8,21 +8,21 @@ import io
 import logging
 import os
 import re
-from collections import defaultdict
+import time
+from collections import Counter, defaultdict
 from pathlib import Path
 
-from .constants import (CHAINS, ETHERSCAN_V2, EVM_CHAINS, LABELS_REFRESH_SEC, SWEEP_WINDOW, VASP_CATEGORIES, WA_LOCAL_DEFAULT,
-                        WA_RAW, ZERO)
+from .constants import (ALLOWLIST, CHAINS, ETHERSCAN_V2, EVM_CHAINS, LABELS_REFRESH_SEC, STABLES, SWEEP_WINDOW,
+                        TOPIC_TRANSFER, VASP_CATEGORIES, WA_LOCAL_DEFAULT, WA_RAW, WRAPPED_NATIVE, ZERO)
 from .db import meta_get, meta_set
 from .tokens import fmt_amount
-from .util import HttpError, http_json, http_text, iso, key_pool, looks_rate_limited, norm_addr, now_ts, redact
+from .util import HttpError, env, http_json, http_text, iso, key_pool, looks_rate_limited, norm_addr, now_ts, redact
 
 EVM_SQL = ",".join(f"'{c}'" for c in EVM_CHAINS)     # Etherscan / eth_getCode enrichment: EVM chains only
 log = logging.getLogger("drainerwatch.enrich")
 
 MAX_DEPLOYER_LOOKUPS = 50
 MAX_BLOCK_SEARCH = 10          # keyless archive fallback, per chain per run
-MAX_WALK_CALLS = 20
 MAX_FLOWS_PER_CHUNK = 300
 
 
@@ -465,57 +465,386 @@ def resolve_deployers(conn, es, rpcs, labels, budget=MAX_DEPLOYER_LOOKUPS):
     conn.commit()
 
 
-def walk_payouts(conn, es, labels, prices, budget=MAX_WALK_CALLS):
-    """Optional 1-2 hop forward walk for T1 payout wallets through Etherscan tokentx (<= budget calls per run).
-    hop 1: wallet -> labelled VASP = direct link; hop 2: the two busiest non-labelled recipients, forwarding to a VASP
-    wallet within 72 h = deposit_sweep (medium)."""
-    if not es.enabled:
-        return 0
-    used = 0
-    now = now_ts()
-    rows = conn.execute("SELECT DISTINCT p.chain,p.wallet FROM payouts p JOIN contracts c ON c.chain=p.chain AND "
-                        "c.address=p.drainer WHERE c.tier='T1' AND c.chain IN (%s) ORDER BY c.usd DESC LIMIT 60" % EVM_SQL).fetchall()
+# ---------- forward walk of payout wallets ----------
+def _env_int(name, default):
+    try:
+        return int(env(name) or default)
+    except ValueError:
+        return default
 
-    def tokentx(chain, addr):
-        nonlocal used
-        used += 1
-        return es.call(chain, dict(module="account", action="tokentx", address=addr, page=1, offset=100, sort="desc",
-                                   startblock=0)) or []
 
-    def rec(chain, subject, role, cp, kind, v, row, tx_in=None, conf="high"):
-        dec = int(row.get("tokenDecimal") or 0) if str(row.get("tokenDecimal") or "").isdigit() else None
-        raw = int(row.get("value") or 0)
-        add_link(conn, chain, subject, role, cp, kind, v[0], v[1], row.get("hash"), int(row.get("timeStamp") or 0),
-                 fmt_amount(raw, dec), row.get("tokenSymbol"), prices.usd(chain, (row.get("contractAddress") or "").lower(),
-                                                                          raw, dec), conf, tx_in=tx_in)
+WALK_CALLS = _env_int("DW_WALK_CALLS", 80)              # Etherscan calls per run (budget shared by all EVM chains)
+WALK_TRON_CALLS = _env_int("DW_WALK_TRON_CALLS", 80)    # TronGrid calls per run
+WALK_RPC_CALLS = _env_int("DW_WALK_RPC_CALLS", 40)      # eth_getLogs calls per run (chains Etherscan does not cover)
+WALK_HOP2 = _env_int("DW_WALK_HOP2", 5)                 # recipients per wallet followed to hop 2, largest USD first
+MAX_WALK_CALLS = WALK_CALLS                             # backwards-compatible name
+WALK_PAGE = 100                                         # rows per call (Etherscan offset / TronGrid limit)
+WALK_RECHECK_SEC = 86400                                # a wallet walked to its head is walked again after this long
+WALK_ERROR_BACKOFF_SEC = 6 * 3600                       # a wallet whose lookup failed (budget left) waits this long
+WALK_TIME_BOX = 240                                     # seconds per run for the whole walk
+WALK_INFLOWS = 20                                       # inflows kept per hop-2 recipient (the tx_in candidates)
+WALK_RPC_LOOKBACK_SEC = 2 * 86400                       # first RPC walk of a wallet: this far back from the head
+WALK_RPC_SPAN = 50_000                                  # blocks per eth_getLogs call (address-filtered; /4 on refusal)
+WALK_SKIP_ROLES = ("deployer", "worker", "submitter", "funder")
 
-    for r in rows:
-        chain, w = r["chain"], r["wallet"]
-        key = f"walked:{chain}:{w}"
-        if used >= budget or chain in es.unsupported or now - int(meta_get(conn, key, "0") or 0) < 86400:
-            continue
-        txs = [t for t in tokentx(chain, w) if (t.get("from") or "").lower() == w]
-        meta_set(conn, key, now)
-        busiest = {}
-        for t in txs:
-            to = (t.get("to") or "").lower()
-            v = vasp_label(labels, chain, to)
-            if v:
-                rec(chain, w, "payout", to, "direct", v, t)
-            elif to and to != w and (chain, to) not in labels:
-                busiest.setdefault(to, []).append(t)
-        for x, ins in sorted(busiest.items(), key=lambda kv: -len(kv[1]))[:2]:
-            if used >= budget:
-                break
-            first_in = min(int(t.get("timeStamp") or 0) for t in ins)
-            for t2 in tokentx(chain, x):
-                to2 = (t2.get("to") or "").lower()
-                v = vasp_label(labels, chain, to2)
-                if v and (t2.get("from") or "").lower() == x and is_deposit_sweep(first_in, int(t2.get("timeStamp") or 0), True):
-                    rec(chain, w, "payout", x, "deposit_sweep", v, t2, tx_in=ins[-1].get("hash"), conf="medium")
+
+def _native_usd(prices, chain, raw, dec):
+    p = (getattr(prices, "native", None) or {}).get(CHAINS[chain].get("native"))
+    return None if p is None or dec is None else round(raw / 10 ** dec * p, 2)
+
+
+def _xfer(chain, prices, frm, to, tx, ts, block, raw, token, dec, sym):
+    """One normalised transfer. token None = the chain's native coin."""
+    usd = _native_usd(prices, chain, raw, dec) if token is None else prices.usd(chain, token, raw, dec)
+    return dict(frm=frm, to=to, tx=tx, ts=ts, block=block, raw=raw, token=token, dec=dec, sym=sym, usd=usd)
+
+
+class _EsSource:
+    """Outgoing transfers of an EVM address through Etherscan V2: tokentx + txlist + txlistinternal (native ETH/BNB,
+    successful, value > 0). Cursor = block, oldest first, one page per action."""
+    ACTIONS = ("tokentx", "txlist", "txlistinternal")
+
+    def __init__(self, es, chain, prices, cap):
+        self.es, self.chain, self.prices, self.cap = es, chain, prices, cap
+        self.used = 0
+
+    def ok(self):
+        return self.es.enabled and self.chain not in self.es.unsupported and self.cap[0] >= len(self.ACTIONS)
+
+    def outflows(self, addr, cursors):
+        """-> (transfers out of addr, new cursors, full page seen) or None (budget / API failure)."""
+        if not self.ok():
+            return None
+        out, new, full = [], dict(cursors), False
+        for action in self.ACTIONS:
+            start = int(cursors.get(action) or 0)
+            self.used += 1
+            self.cap[0] -= 1
+            rows = self.es.call(self.chain, dict(module="account", action=action, address=addr, startblock=start,
+                                                 page=1, offset=WALK_PAGE, sort="asc"))
+            if rows is None:
+                return None
+            top = start
+            for r in rows:
+                try:
+                    blk, ts, raw = int(r.get("blockNumber") or 0), int(r.get("timeStamp") or 0), int(r.get("value") or 0)
+                except (TypeError, ValueError):
+                    continue
+                top = max(top, blk)
+                if (r.get("from") or "").lower() != addr or raw <= 0 or r.get("isError") == "1":
+                    continue
+                to = (r.get("to") or "").lower()
+                if not to:
+                    continue
+                if action == "tokentx":
+                    d = str(r.get("tokenDecimal") or "")
+                    out.append(_xfer(self.chain, self.prices, addr, to, r.get("hash"), ts, blk, raw,
+                                     (r.get("contractAddress") or "").lower(), int(d) if d.isdigit() else None,
+                                     r.get("tokenSymbol")))
+                else:
+                    out.append(_xfer(self.chain, self.prices, addr, to, r.get("hash"), ts, blk, raw, None, 18,
+                                     CHAINS[self.chain].get("native")))
+            if len(rows) >= WALK_PAGE:
+                full = True
+                new[action] = top if top > start else start + 1      # a block fuller than a page is skipped past
+            elif rows:
+                new[action] = top + 1
+        return out, new, full
+
+
+class _TronSource:
+    """Outgoing TRC-20 and TRX transfers of a TRON account through TronGrid v1 (only_from). Cursor = block_timestamp
+    in ms, oldest first."""
+    ACTIONS = ("trc20", "trx")
+
+    def __init__(self, tg, prices, cap):
+        self.tg, self.prices, self.cap = tg, prices, cap
+        self.chain = "tron"
+        self.used = 0
+
+    def ok(self):
+        return not self.tg.limited and self.cap[0] >= len(self.ACTIONS)
+
+    def outflows(self, addr, cursors):
+        from .tron import to_base58
+        if not self.ok():
+            return None
+        out, new, full = [], dict(cursors), False
+        for action in self.ACTIONS:
+            start = int(cursors.get(action) or 0)
+            path = f"/v1/accounts/{addr}/transactions" + ("/trc20" if action == "trc20" else "")
+            p = dict(only_confirmed="true", only_from="true", order_by="block_timestamp,asc", limit=WALK_PAGE)
+            if start:
+                p["min_timestamp"] = start
+            self.used += 1
+            self.cap[0] -= 1
+            rows = self.tg.get(path, p)
+            if rows is None:
+                return None
+            top = start
+            for r in rows:
+                ms = int(r.get("block_timestamp") or 0)
+                top = max(top, ms)
+                if action == "trc20":
+                    ti = r.get("token_info") or {}
+                    try:
+                        raw = int(r.get("value") or 0)
+                        dec = int(ti.get("decimals")) if ti.get("decimals") is not None else None
+                    except (TypeError, ValueError):
+                        continue
+                    if r.get("from") != addr or not r.get("to") or raw <= 0:
+                        continue
+                    out.append(_xfer("tron", self.prices, addr, r["to"], r.get("transaction_id"), ms // 1000, ms, raw,
+                                     ti.get("address"), dec, ti.get("symbol")))
+                else:
+                    try:
+                        c = r["raw_data"]["contract"][0]
+                        v = c["parameter"]["value"]
+                        raw = int(v.get("amount") or 0)
+                    except (KeyError, IndexError, TypeError, ValueError):
+                        continue
+                    ok = all((x.get("contractRet") or "SUCCESS") == "SUCCESS" for x in r.get("ret") or [])
+                    if c.get("type") != "TransferContract" or raw <= 0 or not ok or to_base58(v.get("owner_address")) != addr:
+                        continue
+                    to = to_base58(v.get("to_address"))
+                    if to:
+                        out.append(_xfer("tron", self.prices, addr, to, r.get("txID"), ms // 1000, ms, raw, None, 6, "TRX"))
+            if len(rows) >= WALK_PAGE:
+                full = True
+                new[action] = top if top > start else start + 1
+            elif rows:
+                new[action] = top + 1
+        return out, new, full
+
+
+class _RpcSource:
+    """Fallback for EVM chains Etherscan does not serve (BSC / Base on the free plan): eth_getLogs of Transfer events
+    FROM the address, filtered to the chain's stablecoins and wrapped native (priced tokens only; no native coin, no
+    unpriced tokens). Cursor = next block; one WALK_RPC_SPAN range per call."""
+    ACTIONS = ("logs",)
+
+    def __init__(self, rpc, chain, prices, cap):
+        self.rpc, self.chain, self.prices, self.cap = rpc, chain, prices, cap
+        self.used = 0
+        self.head = None
+        self.tokens = sorted(set(STABLES.get(chain, ())) | set(WRAPPED_NATIVE.get(chain, {})))
+        self.dec = {}
+
+    def ok(self):
+        return bool(self.tokens) and self.cap[0] >= 2
+
+    def _call(self, fn, *a, **kw):
+        self.used += 1
+        self.cap[0] -= 1
+        return fn(*a, **kw)
+
+    def outflows(self, addr, cursors):
+        from .util import hx
+        if not self.ok():
+            return None
+        try:
+            if self.head is None:
+                self.head = self._call(self.rpc.block_number)
+            back = int(WALK_RPC_LOOKBACK_SEC / max(CHAINS[self.chain].get("block_sec") or 1, 0.1))
+            start = int(cursors.get("logs") or max(0, self.head - back))
+            span = WALK_RPC_SPAN
+            while True:                                         # range too heavy for the node: halve it
+                end = min(self.head, start + span - 1)
+                if end < start:
+                    return [], dict(cursors), False
+                try:
+                    logs = self._call(self.rpc.call, "eth_getLogs", [{
+                        "fromBlock": hex(start), "toBlock": hex(end), "address": self.tokens,
+                        "topics": [TOPIC_TRANSFER, "0x" + "0" * 24 + addr[2:]]}], retries=2)
                     break
+                except HttpError:
+                    if span <= 500 or not self.ok():
+                        raise
+                    span //= 4
+            ts = self._call(self.rpc.block_times, sorted({hx(lg.get("blockNumber")) for lg in logs})) if logs else {}
+        except Exception as e:  # noqa: BLE001 - best effort
+            log.debug("walk rpc %s: %s", self.chain, redact(e))
+            return None
+        out = []
+        for lg in logs or []:
+            t = lg.get("topics") or []
+            if len(t) < 3 or (lg.get("data") or "0x") == "0x":
+                continue
+            token, blk, raw = (lg.get("address") or "").lower(), hx(lg.get("blockNumber")), int(lg["data"][:66], 16)
+            if raw <= 0:
+                continue
+            sym = WRAPPED_NATIVE.get(self.chain, {}).get(token)
+            dec = 18 if sym else self._decimals(token)
+            out.append(_xfer(self.chain, self.prices, addr, "0x" + t[2][-40:].lower(), lg.get("transactionHash"),
+                             ts.get(blk), blk, raw, token, dec, sym or "USD"))
+        return out, dict(cursors, logs=end + 1), end < self.head
+
+    def _decimals(self, token):
+        if token not in self.dec:
+            try:
+                self.dec[token] = int(self._call(self.rpc.call, "eth_call", [{"to": token, "data": "0x313ce567"}, "latest"],
+                                                 retries=2), 16)
+            except Exception:  # noqa: BLE001
+                self.dec[token] = None
+        return self.dec[token]
+
+
+def walk_candidates(conn, labels, now=None, chains=None):
+    """[(chain, wallet, usd, state)] payout wallets of T1/T2 subjects that are due: never walked, walked more than
+    WALK_RECHECK_SEC ago, or with work left over from the previous run (a full page, pending hop-2 recipients).
+    Largest USD first (the subject's USD times the wallet's share), pending work before new work at equal USD."""
+    now = now or now_ts()
+    rows = conn.execute(
+        "SELECT p.chain,p.wallet,SUM(COALESCE(c.usd,0)*COALESCE(p.share,1.0)) usd,MIN(c.tier) tier FROM payouts p "
+        "JOIN contracts c ON c.chain=p.chain AND c.address=p.drainer WHERE c.tier IN ('T1','T2') AND "
+        "COALESCE(p.role,'') NOT IN (%s) GROUP BY p.chain,p.wallet" % ",".join("?" * len(WALK_SKIP_ROLES)),
+        WALK_SKIP_ROLES).fetchall()
+    out = []
+    for r in rows:
+        ch, w = r["chain"], r["wallet"]
+        if (chains and ch not in chains) or (ch, w) in labels:
+            continue
+        st = _walk_state(conn, ch, w)
+        if now - int(meta_get(conn, f"walkerr:{ch}:{w}", "0") or 0) < WALK_ERROR_BACKOFF_SEC:
+            continue
+        if st["todo"] or st["more"] or now - st["at"] >= WALK_RECHECK_SEC:
+            out.append((ch, w, r["usd"] or 0.0, st))
+    out.sort(key=lambda x: (-x[2], not (x[3]["todo"] or x[3]["more"]), x[0], x[1]))
+    return out
+
+
+def _walk_state(conn, chain, w):
+    st = dict(at=0, c={}, todo=[], more=False)
+    try:
+        st["at"] = int(meta_get(conn, f"walked:{chain}:{w}", "0") or 0)
+    except ValueError:
+        pass
+    raw = meta_get(conn, f"walkcur:{chain}:{w}")
+    if raw:
+        try:
+            st.update({k: v for k, v in json.loads(raw).items() if k in ("c", "todo", "more")})
+        except (ValueError, AttributeError):
+            pass
+    return st
+
+
+def _walk_save(conn, chain, w, st, now, done=True):
+    meta_set(conn, f"walkcur:{chain}:{w}", json.dumps(dict(c=st["c"], todo=st["todo"], more=st["more"]), sort_keys=True))
+    if done and not st["todo"] and not st["more"]:
+        meta_set(conn, f"walked:{chain}:{w}", now)
+
+
+def _walk_link(conn, chain, w, cp, kind, v, t, conf, tx_in=None):
+    return add_link(conn, chain, w, "payout", cp, kind, v[0], v[1], t["tx"], t["ts"], fmt_amount(t["raw"], t["dec"]),
+                    t["sym"], t["usd"], conf, tx_in=tx_in)
+
+
+def _walk_wallet(conn, src, chain, w, st, labels, skip, stats):
+    """One wallet: hop 1 from its cursor (if not only finishing old hop-2 work), then pending hop-2 recipients while the
+    source has budget. Returns False when the source ran out of budget / failed before the wallet was done."""
+    if not st["todo"] or st["more"]:
+        res = src.outflows(w, st["c"])
+        if res is None:
+            return False
+        outs, st["c"], st["more"] = res
+        agg = {}
+        for t in outs:
+            v = vasp_label(labels, chain, t["to"])
+            if v:
+                stats["direct"] += _walk_link(conn, chain, w, t["to"], "direct", v, t, "high")
+            elif t["to"] != w and t["to"] != ZERO and (chain, t["to"]) not in labels and t["to"] not in skip:
+                a = agg.setdefault(t["to"], dict(usd=0.0, n=0, ins=[]))
+                a["usd"] += t["usd"] or 0.0
+                a["n"] += 1
+                a["ins"].append([t["ts"], t["block"], t["tx"]])
+        have = {x[0] for x in st["todo"]}
+        for x, a in sorted(agg.items(), key=lambda kv: (-kv[1]["usd"], -kv[1]["n"], kv[0]))[:WALK_HOP2]:
+            if x not in have:
+                st["todo"].append([x, sorted(a["ins"], key=lambda i: (i[0] or 0))[-WALK_INFLOWS:]])
+    while st["todo"]:
+        x, ins = st["todo"][0]
+        first = min((i[1] for i in ins if i[1] is not None), default=0)
+        res = src.outflows(x, {k: first for k in src.ACTIONS})
+        if res is None:
+            return False
+        for t2 in res[0]:
+            v = vasp_label(labels, chain, t2["to"])
+            if not v:
+                continue
+            prior = [i for i in ins if i[2] != t2["tx"] and is_deposit_sweep(i[0], t2["ts"], True)]
+            if prior:
+                stats["sweep"] += _walk_link(conn, chain, w, x, "deposit_sweep", v, t2, "medium",
+                                             tx_in=max(prior, key=lambda i: i[0])[2])
+        st["todo"].pop(0)
+    return True
+
+
+def walk_payouts(conn, es, labels, prices, budget=None, rpcs=None, tg=None, tron_budget=None, rpc_budget=None,
+                 now=None, time_box=WALK_TIME_BOX):
+    """Forward walk (1-2 hops) of the payout wallets of T1/T2 subjects, largest USD first, within per-run call budgets
+    (Etherscan / TronGrid / RPC). hop 1: wallet -> labelled VASP = direct (high); hop 2: the WALK_HOP2 largest
+    non-labelled recipients, forwarding to a labelled VASP within 72 h of the inflow = deposit_sweep (medium). EVM through
+    Etherscan V2 (tokens + native txlist / txlistinternal), EVM chains outside the Etherscan plan through eth_getLogs
+    (priced tokens), TRON through TronGrid v1 (TRC-20 + TRX). Cursors and pending hop-2 work persist in meta, so a wallet
+    too large for one run continues on the next. Returns the number of API calls."""
+    now = now or now_ts()
+    t_end = time.monotonic() + time_box
+    cands = walk_candidates(conn, labels, now)
+    if not cands:
+        return 0
+    es_cap = [WALK_CALLS if budget is None else budget]
+    tron_cap = [WALK_TRON_CALLS if tron_budget is None else tron_budget]
+    rpc_cap = [WALK_RPC_CALLS if rpc_budget is None else rpc_budget]
+    srcs, skip_of = {}, {}
+    stats = Counter()
+
+    def source(chain):
+        if chain in srcs:
+            return srcs[chain]
+        s = None
+        if CHAINS.get(chain, {}).get("kind") == "tron":
+            if tg is not None or len(key_pool("TRONGRID_API_KEYS")):
+                from .fpguard import TronGrid
+                s = _TronSource(tg or TronGrid(cap=tron_cap[0]), prices, tron_cap)
+                s.tg.deadline = t_end
+        elif chain in EVM_CHAINS:
+            if es is not None and es.enabled and chain not in es.unsupported:
+                s = _EsSource(es, chain, prices, es_cap)
+            elif rpcs and chain in rpcs:
+                s = _RpcSource(rpcs[chain], chain, prices, rpc_cap)
+        srcs[chain] = s
+        return s
+
+    walked, retired = 0, []
+    for chain, w, _, st in cands:
+        if time.monotonic() > t_end:
+            break
+        s = source(chain)
+        if isinstance(s, _EsSource) and chain in es.unsupported:       # the plan refused this chain mid-run
+            retired.append(s)
+            s = srcs[chain] = _RpcSource(rpcs[chain], chain, prices, rpc_cap) if rpcs and chain in rpcs else None
+        if s is None:
+            continue
+        if not s.ok():
+            continue
+        if chain not in skip_of:
+            sk = set(load_subjects(conn, chain)) | set(ALLOWLIST)
+            try:
+                from .seeds import load_allowlist
+                sk |= load_allowlist(chain)
+            except Exception:  # noqa: BLE001 - allowlist file unreadable: walk without it
+                pass
+            skip_of[chain] = sk
+        done = _walk_wallet(conn, s, chain, w, st, labels, skip_of[chain] - {w}, stats)
+        _walk_save(conn, chain, w, st, now, done)
+        if not done and s.ok():                     # API failure with budget left: back off instead of retrying first
+            meta_set(conn, f"walkerr:{chain}:{w}", now)
         conn.commit()
-    return used
+        walked += done
+    calls = sum(s.used for s in set(srcs.values()) | set(retired) if s is not None)
+    log.info("walk payouts: %d wallets done of %d due, %d calls, links direct %d / deposit_sweep %d", walked, len(cands),
+             calls, stats["direct"], stats["sweep"])
+    return calls
 
 
 VICTIM_FUNDING_MAX_LOOKUPS = 20

@@ -110,7 +110,7 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
         es = enrich.Etherscan()
         enrich.resolve_deployers(conn, es, rpcs, labels)
         tick("resolve_deployers")
-        enrich.walk_payouts(conn, es, labels, prices)
+        enrich.walk_payouts(conn, es, labels, prices, rpcs=rpcs)
         tick("walk_payouts")
         enrich.cross_chain_check(conn, rpcs)
         tick("cross_chain_check")

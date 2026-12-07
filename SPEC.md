@@ -241,7 +241,11 @@ Render reads caches only; `cli run` fills them.
      exchange-labelled hot wallet -> X = probable deposit address of that entity (kind=deposit_sweep,
      confidence medium, both txs as evidence);
   c) funding: deployer funder labelled -> link(kind=funding).
-  Optional on-demand 1–2 hop forward walk for Confirmed payout wallets via Etherscan `tokentx` (≤20 calls/run).
+  1–2 hop forward walk of the payout wallets of Confirmed and Likely subjects, largest USD first: Etherscan V2
+  `tokentx` + `txlist` + `txlistinternal` (native coin), eth_getLogs of priced tokens on EVM chains outside the
+  Etherscan plan, TronGrid v1 TRC-20 + TRX on TRON; up to 5 recipients per wallet to hop 2. Per-run call budgets
+  (env DW_WALK_CALLS / DW_WALK_TRON_CALLS / DW_WALK_RPC_CALLS, default 80 / 80 / 40); cursors and pending hop-2
+  work persist in meta (`walkcur:*`, `walked:*`), so large wallets continue on the next run.
 - Table `vasp_links(chain,subject,subject_role[drainer|payout|deployer],counterparty,kind,entity,category,
   tx,ts,amount,usd,confidence, UNIQUE(chain,subject,counterparty,kind,tx))`.
 - Per-entity aggregate in data.json for law-enforcement use (where to send VASP requests).
