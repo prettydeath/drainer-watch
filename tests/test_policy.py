@@ -176,3 +176,18 @@ def test_seed_needs_a_pull():
     # the same address caught pulling a third party's tokens keeps T1
     r = dict(labels=["seed", "eoa_spender_pull"], victims=1, drains=1)
     assert policy.policy_tier(r, "eoa", None, False, False)[0] == "T1"
+
+
+def test_gas_prefunding_does_not_exempt_from_service_shape_cap():
+    """Hypothesis checked on the 2026-11-28 audit set (2026-12-07): gas pre-funding of approvers (prefund_approve_multi)
+    is NOT drainer-only. All 9 audited subjects with it are FP (8 exchange / processor deposit sweepers that gas their
+    deposit addresses, 1 custodial payout treasury). Exempting it from the service-shape cap changes no tier (the weak
+    cap still applies); also counting it as a real label adds 7 FP at T2 (T1+T2 precision 91.7 % -> 71.0 %) and 0 TP.
+    So the shape of the audited FP (gassed approvers, round fan-out pulls by an EOA) stays T3."""
+    pt = policy.policy_tier
+    lb = {"prefund_approve", "prefund_approve_multi", "split_xtx", "share_grid", "tron_eoa_pull", "tron_eoa_pull_multi"}
+    assert pt(_row(lb, victims=16, drains=208), "eoa", {"payment_fanout"}, False, False) == ("T3", "service_shape_capped")
+    assert pt(_row(lb, victims=16, drains=208), "eoa", set(), False, False) == ("T3", "weak_only_capped")
+    assert {"prefund_approve", "prefund_approve_multi"} <= policy.WEAK
+    # a kit fingerprint still wins over the shape cap, with or without pre-funding
+    assert pt(_row(lb | {"emergency_gas_kit"}), "eoa", {"payment_fanout"}, False, False) == ("T1", None)

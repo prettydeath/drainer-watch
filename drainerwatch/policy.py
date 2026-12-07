@@ -194,6 +194,8 @@ def policy_tier(r, cc, shapes, crew, harm):
         return "T1", None
     if cc == "legit_code":
         return "T3", "legit_code_capped"
+    # gas pre-funding (prefund_approve_multi) is no exemption: deposit sweepers gas their deposit addresses too (0 TP /
+    # 9 FP on the audit set; exempting it changed no tier, counting it as a real label added 7 FP at T2)
     if shapes and "wa_scam" not in lb:          # an independent scam / hack attribution is not a service
         return "T3", "service_shape_capped"
     if cc == "drainer_code" and pulled:
