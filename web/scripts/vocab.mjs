@@ -40,6 +40,8 @@ const EXTRA = {
     operator_wallet_multi: ['Payout wallet of several drainers, strong', 'Payout wallet of several drainers that have their own strong evidence.'],
     serial_deployer: ['Serial deployer', 'Deployed two or more flagged contracts.'],
     serial_deployer_multi: ['Serial deployer, strong', 'Deployed several flagged contracts that have their own strong evidence.'],
+    twin_idle_capped: ['Idle twin, capped at T3', 'Same code as a drainer on another chain, but no transaction, drain or victim of its own on this chain.'],
+    shared_code_capped: ['Common shared code, capped at T3', 'The exact code runs at 200+ addresses, has no kit evidence and pulls into itself or stablecoins: service code such as a Safe module.'],
     tron_split_capped: ['TRON split without kit code, capped at T3', 'A split pull on TRON with fewer than three victims and no drainer-kit or puller code.'],
     zero_transfer_spoof: ['Zero-value spoof', 'Zero-value transferFrom legs out of other people\'s wallets (address poisoning).'],
     contract_lookups_capped: ['Code lookups capped', 'The per-run limit of code lookups was reached; some code was not checked.'],

@@ -2,65 +2,65 @@
  "TIERS": {
   "T1": [
    "Confirmed",
-   "Seed with activity, a split pull hitting 3+ victims, a kit approval amount, a bait contract with 3+ paying victims, or another kit-confirmed drain."
+   "Own proof: a drainer-kit fingerprint (kit function names, kit approval amounts, kit pulls, a known seed with activity) or drainer code (a tiny owner-only contract that pulls other wallets' tokens) seen pulling from a victim."
   ],
   "T2": [
-   "Strong",
-   "A split pull with 1-2 victims, payments to a known operator, a kit fingerprint with activity, or a twin of a T1 on another chain."
+   "Likely",
+   "Drainer-shaped behaviour without full proof: fee-grid splits by a small contract, owner-collector pulls, payout wallets of several drainers, permission-hijack crews sharing a collector, approval scams that pass the victim-harm test."
   ],
   "T3": [
-   "Suspect",
-   "Code or behaviour that fits a drainer without a confirmed drain: red-flag selectors, multi-victim pulls alone, 7702 sweepers, single EOA pulls."
+   "Suspicious",
+   "A lead only: signals that the precision audit found mostly on legitimate services (plain split pulls, multi-victim pulls, deposit sweeps, cross-chain twins), known service code, or service-shaped money flows."
   ]
  },
  "LABELS": {
   "deploy_drain": [
-   "Deploy and drain in one tx",
-   "The contract was created in the same transaction that moved a victim's tokens."
+   "Deploy and drain in one transaction",
+   "A contract was created in the same transaction that used a victim's permit or moved the victim's tokens; nothing came back to the victim and the tokens ended at a plain wallet."
   ],
   "ghost_forward": [
-   "Ghost forwarder",
-   "Tokens left an address with no code and no transactions of its own: code that existed only inside the transaction."
+   "Pre-computed address forwarded",
+   "Tokens left an address that has no code and never sent a transaction: code existed there only inside this transaction. Payment processors' deposit forwarders look the same. Never above Suspicious."
   ],
   "ghost_forward_multi": [
-   "Ghost forwarder, 2+ addresses",
-   "Such a one-transaction contract moved tokens of two or more addresses."
+   "Pre-computed addresses, repeated",
+   "Two or more such addresses were emptied through this contract (still Suspicious: deposit forwarders do the same)."
   ],
   "bait_forward": [
-   "Payable bait that forwards",
-   "A victim paid a function and most of the value left to third addresses in the same transaction."
+   "Bait payment forwarded",
+   "A victim paid a bait function (or any function of a vanity contract) and at least 95% of the payment left the contract in the same transaction."
   ],
   "bait_forward_multi": [
-   "Forwarding bait, 2+ victims",
-   "Two or more victims paid it and the value was forwarded on."
+   "Bait payment forwarded, 2+ victims",
+   "Two or more victims paid and the money was forwarded each time."
   ],
   "kept_share": [
-   "Kept a share",
-   "The contract kept a share of the forwarded value, like a fee."
+   "Fee kept by the contract",
+   "The contract forwarded 70-90% of a bait payment and kept the rest, the profit-sharing split of drainer kits."
   ],
   "token_spender_pull": [
-   "Token-shaped spender",
-   "An ERC-20-like contract with DELEGATECALL pulled tokens from the wallets that approved it."
+   "Token-like puller",
+   "A contract that looks like an ERC-20 token and uses DELEGATECALL pulled the tokens of a wallet that had approved it."
   ],
   "token_spender_multi": [
-   "Token-shaped spender, 2+ victims",
-   "It pulled tokens from two or more approving wallets."
+   "Token-like puller, 2+ victims",
+   "The token-like contract pulled from two or more wallets."
   ],
   "owner_takeover": [
    "Owner takeover",
-   "Became the owner of a contract and then moved tokens out of it."
+   "Became the new owner of a proxy, smart account or Safe that it did not sign for, and then moved tokens out of it."
   ],
   "owner_takeover_multi": [
-   "Owner takeover, 2+ contracts",
-   "Took over and emptied two or more contracts."
+   "Owner takeover, repeated",
+   "Took over two or more contracts."
   ],
   "safe_spender": [
-   "Safe proxy spender",
-   "A Safe proxy that three or more wallets approved as a spender."
+   "Safe as spender of many wallets",
+   "A Safe proxy was approved (or given a Permit2 permit) by three or more wallets."
   ],
   "safe_spender_pull": [
-   "Safe proxy pulled tokens",
-   "That Safe proxy also pulled tokens from wallets that approved it."
+   "Safe spender pulled",
+   "That Safe proxy also pulled the tokens of a wallet."
   ],
   "safe_approval": [
    "Approval to a Safe proxy",
@@ -71,59 +71,67 @@
    "This Safe proxy pulled a wallet's approved tokens."
   ],
   "seaport_zero": [
-   "Zero-price NFT listing",
-   "Filled a Seaport order where the victim gave NFTs and received nothing."
+   "Zero-price NFT order",
+   "Filled a Seaport order in which the seller received nothing for its NFTs."
   ],
   "seaport_zero_multi": [
-   "Zero-price listings, 2+ victims",
-   "Filled such orders for two or more victims."
+   "Zero-price NFT orders, 2+ sellers",
+   "Filled zero-price orders of two or more sellers."
   ],
   "nft_operator_pull": [
    "NFT operator pull",
-   "A wallet set this address as operator for all its NFTs, and it then moved them."
+   "A wallet approved this plain wallet for all its NFTs and this wallet then moved them."
   ],
   "batch7702_approve": [
-   "7702 batch approval",
-   "A victim's EIP-7702 account sent itself a batch that approved this wallet and moved tokens out."
+   "Phishing batch through a 7702 account",
+   "A victim sent a batch to itself through its EIP-7702 smart account that approved this wallet and moved tokens out; nothing came back."
   ],
   "eip7702_batch": [
-   "Mass 7702 delegation",
-   "Many EIP-7702 authorizations to this delegate in one transaction."
+   "Mass EIP-7702 delegation",
+   "More than five accounts delegated to this contract in one transaction: many keys used at once."
   ],
   "eip7702_chain0": [
-   "7702 delegation on every chain",
-   "Authorizations signed with chainId 0, valid on every EVM chain."
+   "Replayable 7702 delegation",
+   "An authorization to this delegate used chainId 0, valid on every chain."
   ],
   "share_grid": [
-   "Fee-grid split",
-   "The split shares sit on the documented drainer-as-a-service grid (70, 80, 85 or 90 %)."
+   "Kit split share",
+   "The split matches a documented drainer-kit share (70, 80, 85 or 90%). Raises the score only."
   ],
   "vanity_drainer": [
-   "Vanity-address drainer",
-   "A look-alike vanity address that wallets approved or that drained them."
+   "Vanity drainer address",
+   "The address starts and ends with four zeros, like fake-token and receiver contracts of several drainer kits, and many wallets approved it or it took bait payments or pulled tokens."
   ],
   "vanity_approval": [
    "Approval to a vanity address",
    "A wallet approved this vanity-address spender."
   ],
   "operator_wallet": [
-   "Operator wallet",
-   "Payout wallet of two or more flagged drainers."
+   "Payout wallet of several drainers",
+   "Received payouts from two or more flagged drainers, as affiliate, operator or collector (the role breakdown is in the evidence)."
   ],
   "operator_wallet_multi": [
-   "Operator wallet, strong",
-   "Payout wallet of several drainers that have their own strong evidence."
+   "Payout wallet of 3+ drainers",
+   "Received payouts from three or more drainers that are flagged Confirmed / Likely on their own evidence, as affiliate, operator or collector."
   ],
   "serial_deployer": [
    "Serial deployer",
    "Deployed two or more flagged contracts."
   ],
   "serial_deployer_multi": [
-   "Serial deployer, strong",
-   "Deployed several flagged contracts that have their own strong evidence."
+   "Serial deployer, 3+ confirmed or likely",
+   "Deployed three or more contracts flagged Confirmed / Likely on their own evidence."
+  ],
+  "twin_idle_capped": [
+   "Idle twin, capped at T3",
+   "Same code as a drainer on another chain, but no transaction, drain or victim of its own on this chain."
+  ],
+  "shared_code_capped": [
+   "Common shared code, capped at T3",
+   "The exact code runs at 200+ addresses, has no kit evidence and pulls into itself or stablecoins: service code such as a Safe module."
   ],
   "tron_split_capped": [
-   "TRON split without kit code, capped at T3",
+   "TRON split without kit code, capped at Suspicious",
    "A split pull on TRON with fewer than three victims and no drainer-kit or puller code: payment splitters and forwarders look the same."
   ],
   "zero_transfer_spoof": [
@@ -133,6 +141,18 @@
   "contract_lookups_capped": [
    "Code lookups capped",
    "The per-run limit of code lookups was reached; some code was not checked."
+  ],
+  "legit_code_capped": [
+   "Known service code, capped at Suspicious",
+   "The contract is a known service (forwarder, Safe, smart account, router, settler, splitter, vault, bridge or a verified proxy) and has no drainer-kit evidence."
+  ],
+  "service_shape_capped": [
+   "Service-shaped flows, capped at Suspicious",
+   "The money flows look like a service: the same wallets swept again on later days, round payment amounts swept whole, tiny fixed fees, or payouts to many unrelated wallets."
+  ],
+  "weak_only_capped": [
+   "Weak signals only, capped at Suspicious",
+   "Every signal on this address is one the precision audit found mostly on legitimate services or address poisoning; together they are a lead, not proof."
   ],
   "seed": [
    "Known drainer (seed)",
@@ -168,7 +188,7 @@
   ],
   "pays_inferred_operator": [
    "Pays an inferred operator",
-   "Sent tokens to payout wallets we only inferred; capped at suspect."
+   "Sent tokens to payout wallets we only inferred; capped at Suspicious."
   ],
   "redflag_selectors": [
    "Red-flag functions",
@@ -299,8 +319,8 @@
    "The address starts with 0x000 and ends with 0000, like the kit's contracts; raises the score only."
   ],
   "oneshot_spender": [
-   "One-shot worker",
-   "A fresh wallet pulled a third party's tokens for this hub."
+   "One-shot spender",
+   "A fresh wallet (no code, at most 3 transactions) that receives kit-amount approvals or pulls for a hub: the MS Drainer wallet randomizer creates one per visitor."
   ],
   "oneshot_hub": [
    "One-shot hub",
@@ -328,7 +348,7 @@
   ],
   "cross_chain_t1": [
    "Twin of a confirmed drainer",
-   "The same address and code is confirmed (T1) on another chain."
+   "The same address and code is confirmed (Confirmed) on another chain."
   ],
   "cluster_inherited": [
    "Tier from its cluster",
@@ -339,7 +359,7 @@
    "The wallet-attribution dataset labels this address scam or hack."
   ],
   "unpriced_capped": [
-   "Unpriced single split, capped at T3",
+   "Unpriced single split, capped at Suspicious",
    "One victim, an unpriced token and no other evidence: token fee/tax routers split the same way."
   ],
   "kit_pull": [
@@ -348,7 +368,7 @@
   ],
   "approval_kit_shape": [
    "TRON kit approval amount",
-   "An approval of exactly 10^46 units, the amount hard-coded by a TRON approval kit (with its 35 TRX fee limit it is a T1 fingerprint)."
+   "An approval of exactly 10^46 units, the amount hard-coded by a TRON approval kit (with its 35 TRX fee limit it is a Confirmed fingerprint)."
   ],
   "approve_all_call": [
    "ApproveAll call",
@@ -380,7 +400,7 @@
   ],
   "perm_hijack_multi": [
    "Permission takeover, many accounts",
-   "The same controller key took over three or more accounts (T2; T1 needs a drain signed by the key)."
+   "The same controller key took over three or more accounts (Likely; Confirmed needs a drain signed by the key)."
   ],
   "perm_hijack_drain": [
    "Drain by a takeover key",
@@ -396,11 +416,263 @@
   ],
   "poison_zero": [
    "Zero-value poisoning",
-   "Moved 0 USDT out of wallets of other people to look-alike addresses (address poisoning). Never above T3."
+   "Moved 0 USDT / USDC / DAI out of wallets of other people to look-alike addresses (address poisoning). Never above Suspicious."
+  ],
+  "unverified_split_capped": [
+   "One-victim split, capped at Suspicious",
+   "A split pull of a single victim on a chain where source verification is not available to us, with no kit fingerprint or kit share: payment splitters look the same."
+  ],
+  "deploy_drain_weak": [
+   "Created and used a permit in one transaction",
+   "A contract created in the same transaction moved a wallet's tokens, but the wallet got something back or the tokens stayed in contracts (smart-account onboarding looks the same). Lead only."
+  ],
+  "payout_roles": [
+   "Roles as payout wallet",
+   "How many flagged drainers paid this wallet as affiliate (larger split share), operator (smaller share) or collector."
+  ],
+  "custodial_deposit": [
+   "Custodial deposit address",
+   "Deposit address at a custodial service: nearly all it received was swept to one large service wallet. A request to the service identifies the account; it holds no balance to freeze. Does not change the tier."
+  ],
+  "energy_payment": [
+   "Energy-rental payment address",
+   "Payment address of an energy-rental service: many small identical payments, each followed by an energy delegation to the payer. The service owner received the affiliate share. Does not change the tier."
+  ],
+  "fake_call": [
+   "Fake-function payment",
+   "A victim paid a no-argument \"SecurityUpdate\" / \"Claim\"-style call that lands in a plain wallet: the method name is a disguise."
+  ],
+  "fake_call_multi": [
+   "Fake-function payments, 3+ victims",
+   "Three or more victims paid such disguised calls to this wallet."
+  ],
+  "fake_call_contract": [
+   "Silent payable forwarder",
+   "A no-argument payable call to this contract emitted no events and 95%+ of the value left to third addresses."
+  ],
+  "fake_call_contract_multi": [
+   "Silent forwarder, 3+ victims",
+   "Three or more victims paid it and the value was forwarded on."
+  ],
+  "many_funders": [
+   "Many look-alike payments",
+   "Seven or more wallets sent this fresh wallet similar native amounts within five days."
+  ],
+  "phish_deploy": [
+   "Phishing contract shape at deploy",
+   "Created with a minimal multicall runtime whose storage points to a withdraw contract: a known phishing deployment shape."
+  ],
+  "phish_multicall": [
+   "Phishing multicall drain",
+   "Its multicall moved tokens of other wallets with transferFrom / Permit2 calls."
+  ],
+  "router_sweep": [
+   "Router pull and sweep",
+   "A victim's tokens went through a trusted router and straight out to this wallet, with no swap."
+  ],
+  "router_sweep_multi": [
+   "Router sweeps, 2+ victims",
+   "Received such router sweeps from two or more victims."
+  ],
+  "nft_bulk": [
+   "Bulk NFT transfer receiver",
+   "Received two or more NFTs of a wallet in one Seaport TransferHelper bulk transfer."
+  ],
+  "nft_bulk_multi": [
+   "Bulk NFT receiver, 3+ victims",
+   "Received bulk NFT transfers from three or more wallets."
+  ],
+  "seaport_fee_drain": [
+   "NFT sale with ~100% fees",
+   "Bought NFTs in a Seaport order where the seller kept 1% or less of a near-zero price."
+  ],
+  "seaport_fee_multi": [
+   "~100% fee sales, 2+ victims",
+   "Bought NFTs that way from two or more sellers."
+  ],
+  "poison_tiny": [
+   "Tiny-amount poisoning",
+   "Sent small real stablecoin amounts from look-alike addresses of the victims' partners. Never above Suspicious."
+  ],
+  "poison_counterfeit": [
+   "Counterfeit-token poisoning",
+   "Fake look-alike tokens shown as sent from the victim to a look-alike address. Never above Suspicious."
+  ],
+  "poison_batch": [
+   "Batched poisoning",
+   "One transaction with many poisoning transfers (repeated amounts, stablecoins or fakes). Never above Suspicious."
+  ],
+  "lookalike_contract": [
+   "Look-alike contract",
+   "A new contract whose address starts and ends like a busy, well-known contract."
+  ],
+  "counterfactual_forward": [
+   "Counterfactual forwarder",
+   "Tokens sent to an address before it had code were forwarded on by a contract created there in the same transaction."
+  ],
+  "counterfactual_multi": [
+   "Counterfactual forwarder, 2+ addresses",
+   "Did that for two or more pre-computed addresses."
+  ],
+  "codehash_cluster": [
+   "Same code as other flagged contracts",
+   "Three or more flagged contracts run exactly the same code. Raises the score only."
+  ],
+  "forwarder_7702": [
+   "7702 forwarder delegate",
+   "An EIP-7702 delegate that only forwards incoming value to a stored address (a sweeper on leaked keys)."
+  ],
+  "forwarder_7702_multi": [
+   "7702 forwarder, 2+ wallets",
+   "Two or more wallets were delegated to it."
+  ],
+  "batch7702_decoy": [
+   "Decoy 7702 batch",
+   "A wallet on a legitimate 7702 account sent a batch with a decoy router call and tokens to this never-used wallet."
+  ],
+  "batch7702_decoy_multi": [
+   "Decoy 7702 batches, 2+ victims",
+   "Received tokens from two or more such batches."
+  ],
+  "full_balance_pull": [
+   "Whole balance taken",
+   "A pull by a third party left the victim with a zero balance of the token. Raises the score only."
+  ],
+  "increase_allowance_eoa": [
+   "Allowance increase to a wallet",
+   "A victim called increaseAllowance for this plain wallet (dapps use contracts)."
+  ],
+  "increase_allowance_pull": [
+   "Allowance increase, then pull",
+   "That wallet then pulled the victim's tokens."
+  ],
+  "zero_nonce_spender": [
+   "Approval to a never-used wallet",
+   "Approved as a spender while it had never sent a transaction."
+  ],
+  "zero_nonce_multi": [
+   "Never-used spender, 3+ victims",
+   "Three or more wallets approved it while it had never sent a transaction."
+  ],
+  "zero_nonce_pull": [
+   "Never-used spender pulled",
+   "That never-used spender then pulled tokens."
+  ],
+  "tron_sweeper_kit": [
+   "TRON sweeper markers",
+   "TRON contract with sweeper-kit functions (trc20Withdraw, registerProxy or sweep)."
+  ],
+  "service_sweep_capped": [
+   "Service sweep, capped at Suspicious",
+   "Most of the money came from wallets that look like a service's own: the same wallet pulled again and again, wallets funded by the spender (or funding it), deposit addresses, round payment amounts."
+  ],
+  "custody_contract_capped": [
+   "Custody wallet, capped at Suspicious",
+   "A verified BitGo WalletSimple / Forwarder contract: custodial wallet infrastructure, not a drainer."
+  ],
+  "fp_repeat_victim": [
+   "Same wallet pulled repeatedly",
+   "The same source wallet was pulled three or more times on different days: a sweep, not a one-off drain."
+  ],
+  "fp_same_owner": [
+   "Same owner on both sides",
+   "The source wallet funded the spender or recipient, or was funded by them."
+  ],
+  "fp_deposit_address": [
+   "Source is a deposit address",
+   "The source wallet receives deposits and forwards them to very few addresses, like an exchange or processor deposit address."
+  ],
+  "fp_dex_pool": [
+   "Trading through DEX pools",
+   "The same wallet's tokens went into AMM pairs / pools again and again on different days: trading through a router or tax token, not a drain."
+  ],
+  "fp_aggregator": [
+   "Recipient collects from many senders",
+   "The receiving wallet collects from far more senders than this subject's victims: a service gathering deposits."
+  ],
+  "fp_distributor": [
+   "Recipient pays out to many",
+   "The receiving wallet pays out to 100+ addresses from a few sources: a withdrawal or payout hot wallet."
+  ],
+  "fp_pipeline": [
+   "Long-lived service pipe",
+   "The receiving wallet is over 180 days older than the first drain, moves 5x more money than it got here and has few senders."
+  ],
+  "fp_arkham_entity": [
+   "Arkham: service entity",
+   "Arkham Intel attributes the spender, the source wallets or the receiving hot wallet to a service (exchange, OTC desk, custodian)."
+  ],
+  "arkham_malicious": [
+   "Arkham: flagged as malicious",
+   "Arkham Intel attributes the spender or its recipient to a scam, hacker or drainer entity; never capped as a service."
+  ],
+  "fp_round_amounts": [
+   "Round payment amounts",
+   "Two or more pulls of 100k USD or more in round amounts (with optional reference tags such as .0001)."
+  ],
+  "fp_trade_returns": [
+   "Trades, not drains, capped at Suspicious",
+   "In most of its pulls the other wallet received tokens or coins back in the same transaction: these are trades (market maker, order filler), not drains."
+  ],
+  "fp_settlement": [
+   "Order settlement, capped at Suspicious",
+   "Its pulls run through an order-settlement protocol (Bebop, 1inch limit orders, CoW, UniswapX, 0x): filled orders, not drains."
+  ],
+  "fp_settlement_funded": [
+   "Funded by a settlement contract",
+   "Its first coins came from an order-settlement contract, as market makers are paid. Lowers the rating only together with trades."
+  ],
+  "cex_sweep_capped": [
+   "Exchange deposit sweep, capped at Suspicious",
+   "All drains went to an exchange wallet from wallets funded only by exchange withdrawals: custodial deposit sweeping."
+  ],
+  "deposit_sweeper_capped": [
+   "Deposit-address sweeper, capped at Suspicious",
+   "An owner-gated contract that sweeps deposit addresses of its own service: the operator paid their gas, the same addresses were topped up and swept again, a constant small fee was split off, or they held one exchange withdrawal each."
+  ],
+  "ds_operator_gas": [
+   "Operator paid the gas",
+   "Two or more of the pulled wallets (at least half of them) got their gas TRX from the contract creator or the pull caller before the pull."
+  ],
+  "ds_repeat_sweep": [
+   "Same address swept again",
+   "The same wallet was pulled two or more times, topped up in between: a deposit address being swept."
+  ],
+  "ds_fee_split": [
+   "Constant small fee split",
+   "Most pulls split off the same small share (5 % or less, e.g. 0.5 %) to a second wallet: a service fee, not a drainer split."
+  ],
+  "ds_exchange_deposit": [
+   "Fresh exchange deposit address",
+   "The pulled wallets were fresh, received only exchange withdrawals and paid out only the sweep."
+  ],
+  "ds_old_contract": [
+   "Long-running contract",
+   "The contract was active more than a year before its latest pull (weak, label only)."
+  ],
+  "c2_config_intel": [
+   "Intel list",
+   "Listed in the operator's intel file. Attribution only, no tier."
+  ],
+  "tron_eoa_pull": [
+   "TRON wallet pulling tokens of others",
+   "A plain TRON account called transferFrom to move tokens out of other accounts."
+  ],
+  "tron_eoa_pull_multi": [
+   "TRON wallet pull, 3+ victims",
+   "Did that to three or more accounts within 24 hours (exact payment amounts not counted)."
+  ],
+  "tron_max_approval": [
+   "Unlimited TRON allowance",
+   "A victim had given this account an unlimited (or 10^46) allowance before the pull."
+  ],
+  "tron_contract_pull": [
+   "TRON contract pulling tokens of others",
+   "A TRON contract moved tokens of three or more accounts that did not sign, within 24 hours."
   ],
   "verified_capped": [
-   "Verified source, capped at T3",
-   "Etherscan shows verified source code and the only evidence is a split or multi-victim pull; drainers are almost never verified."
+   "Verified source, capped at Suspicious",
+   "Etherscan shows verified source code and the only evidence is a split, multi-victim, forwarding or deploy-and-drain pattern; drainers are almost never verified."
   ]
  },
  "FAMILIES": {
@@ -415,6 +687,10 @@
   "ms_new": [
    "MS_NEW",
    "Public MS_NEW contract: five-argument bait functions plus salary and receiver controls."
+  ],
+  "tron_sweeper": [
+   "TRON sweeper kit",
+   "TRON contract with trc20Withdraw / registerProxy / sweep functions (public tracker markers)."
   ],
   "ms_generated": [
    "MS generated bait",
@@ -449,6 +725,10 @@
   "operator": [
    "Operator",
    "The smaller share of a split pull, usually the kit operator's fee. Inferred from share size."
+  ],
+  "split": [
+   "Split payout",
+   "Received a share of a split pull; whether the larger (affiliate) or smaller (operator) share is not known for this older record."
   ],
   "customer": [
    "Customer",

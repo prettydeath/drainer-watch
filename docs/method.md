@@ -222,4 +222,11 @@ a phishing site is never opened, fetched or executed by us.
   stays Likely only with a kit fingerprint or other behaviour (a kit-like share, W11, is not enough: token taxes split the same way) (`unverified_split_capped`). A capped subject
   (`unpriced_capped`, `verified_capped`, `tron_split_capped`, `unverified_split_capped`) is never re-raised by a K14
   cross-chain twin or by cluster inheritance, and a twin without its own behavioural evidence is lifted to Likely at most.
+  Idle twin cap: a Confirmed / Likely row whose only evidence on that chain is `cross_chain` and that has no drains and no
+  victims there is capped at Suspicious (`twin_idle_capped`); the cluster link stays. Shared-code cap: a non-drainer
+  contract whose exact code hash sits at 200+ addresses, with no kit evidence, at least half of its drain legs into
+  itself and the rest in stablecoins, is capped at Suspicious (`shared_code_capped`), e.g. common Safe modules.
+  A custodial deposit address is never an `operator_wallet` and W12 never raises it. Burn addresses (0x0, 0x…dead,
+  the TRON zero address) are never a subject, hub, payout wallet or freeze target. An Approval logged after the
+  pull in the same tx is the allowance update of `transferFrom`, not a new approval.
 * Etherscan calls are best effort (free plans may not cover BSC/Base); failures never break a run.
