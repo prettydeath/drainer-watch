@@ -451,7 +451,8 @@ def test_k14_enrich_cross_chain_check():
     n = enrich.cross_chain_check(c, {"bsc": FakeRpc(codes={x: CODE}), "base": FakeRpc()})
     assert n == 1
     rows = {(r["chain"], r["address"]): r for r in rollup.rollup(c, SeedSet(), {})}
-    assert rows[("bsc", x)]["rule_tier"] == "T2" and "cross_chain_t1" in rows[("bsc", x)]["labels"]
+    assert "cross_chain_t1" in rows[("bsc", x)]["labels"]
+    assert rows[("bsc", x)]["rule_tier"] == "T3" and "twin_idle_capped" in rows[("bsc", x)]["labels"]   # idle twin
     assert rows[("bsc", x)]["tier"] == "T3"                 # policy.py: a twin alone is a T3 signal
     assert ("base", x) not in rows
     assert enrich.cross_chain_check(c, {"bsc": FakeRpc(codes={x: CODE}), "base": FakeRpc()}) == 0   # cached
