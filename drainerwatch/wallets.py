@@ -5,6 +5,7 @@ priority, capped at MAX_WALLETS. Inflows come from the full drains table (drains
 list; outflows are the known exchange links (vasp_links) with the wallet as subject."""
 from collections import defaultdict
 
+from .constants import BURN_ADDRESSES
 from .util import iso
 
 MAX_WALLETS = 400
@@ -22,7 +23,7 @@ def payload(conn, contracts, freezable, operators, limit=MAX_WALLETS, per=MAX_IN
     order, roles = [], defaultdict(set)
 
     def want(ch, w, role=None):
-        if not w:
+        if not w or w in BURN_ADDRESSES:      # a burn sink is never a wallet case file
             return
         k = (ch, w)
         if k not in roles:

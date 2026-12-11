@@ -15,7 +15,8 @@ from .constants import (GAP_AFTER_SEC, ALLOWLIST, ALLOWLIST_CSV, APPROVAL_KEEP_S
                         ONESHOT_FUND_WINDOW, ONESHOT_MAX_NONCE, ONESHOT_RETURN_GASES, ONESHOT_RETURN_WINDOW,
                         PERMIT2, PERMIT_SELECTORS, PHISH_MULTICALL_SELECTORS, SEL_INCREASE_ALLOWANCE, REDFLAG_SELECTORS, SEL_MS_NEW_DEPOSIT, SEL_MULTICALL_DEADLINE,
                         SEL_P2_TRANSFER_FROM, SEL_P2_TRANSFER_FROM_BATCH, SEL_R02_EXACT_INPUT_SINGLE, SEL_TRANSFER_FROM,
-                        SEL_V3_EXACT_INPUT_SINGLE, SWAP_V2_ETH_IN_SELECTORS, SWAP_V2_SELECTORS, XSPLIT_MAX_GAP, ZERO)
+                        SEL_V3_EXACT_INPUT_SINGLE, SWAP_V2_ETH_IN_SELECTORS, SWAP_V2_SELECTORS, XSPLIT_MAX_GAP, ZERO,
+                        BURN_ADDRESSES)
 from .db import SPLIT_ROLES, add_evidence, meta_get, meta_set
 from .gaps import add_gap, load_gaps  # noqa: F401 - load_gaps is re-exported
 from .seeds import load_allowlist
@@ -248,7 +249,7 @@ def refresh_known(ctx):
     ctx.payout_wallets = {r["wallet"] for r in conn.execute(
         "SELECT DISTINCT wallet FROM payouts WHERE chain=? AND role IN ('affiliate','operator','split')", (chain,))}
     ctx.payout_wallets |= set(ctx.seeds.addresses(chain))
-    ctx.payout_wallets.discard(ZERO)   # a split leg to 0x0 is a burn, never an operator wallet
+    ctx.payout_wallets -= BURN_ADDRESSES   # a split leg to 0x0 / 0x...dead is a burn, never an operator wallet
     # strong operator wallets: seeds, and payout wallets of T1 contracts that are EOAs (no code)
     t1 = [r["wallet"] for r in conn.execute("SELECT DISTINCT p.wallet FROM payouts p JOIN contracts c ON c.chain=p.chain "
                                             "AND c.address=p.drainer WHERE p.chain=? AND c.tier='T1' AND p.role IN ('affiliate','operator','split')", (chain,))]
@@ -256,6 +257,7 @@ def refresh_known(ctx):
     if t1:
         ctx.ensure_codes(t1, cap=100)
     ctx.strong_wallets = set(ctx.seeds.addresses(chain)) | {w for w in t1 if w in ctx.code_hex and not ctx.is_contract(w)}
+    ctx.strong_wallets -= BURN_ADDRESSES
     ctx.flagged_spenders = set(ctx.seeds.addresses(chain)) | {r["address"] for r in conn.execute(
         "SELECT address FROM contracts WHERE chain=? AND tier IN ('T1','T2')", (chain,))}
 
@@ -268,6 +270,8 @@ def update_payouts(conn, chain, drainer, recipients, txs_of=None, seen=None):
     pull legs already recorded by add_payout, e.g. a kit pull of the same tx) keep a leg from being counted twice."""
     for r in recipients:
         w, role = r["wallet"], r["role"]
+        if w in BURN_ADDRESSES or drainer in BURN_ADDRESSES:
+            continue                            # a burned share: no payout wallet
         legs = set((txs_of or {}).get(w, ()))
         dup = seen is not None and any((drainer, w, t) in seen for t in legs)
         if seen is not None:
@@ -673,7 +677,9 @@ def kit_public_calls(ctx, txmeta):
 def add_payout(conn, chain, drainer, wallet, role, tx=None, seen=None):
     """Payout wallet with a fixed role (customer: MS Drainer bait argument / withdraw caller; collector: D8 recipient).
     These roles carry no share; a later split of the wallet turns the row into a split payout. tx + seen: a leg already
-    counted for this wallet in this run (by a split of the same tx) is not counted again."""
+    counted for this wallet in this run (by a split of the same tx) is not counted again. Burn addresses are skipped."""
+    if wallet in BURN_ADDRESSES or drainer in BURN_ADDRESSES:
+        return
     if seen is not None and tx:
         if (drainer, wallet, tx) in seen:
             return
@@ -1120,7 +1126,7 @@ def k5(ctx, pulls, last_block):
         if frm in ctx.k5_pulls and gas in ONESHOT_RETURN_GASES:
             rets[frm].append((to, h, bn))
     links = detectors.oneshot_links(ctx.k5_pulls, funds, rets, ONESHOT_FUND_WINDOW, ONESHOT_RETURN_WINDOW)
-    links = [ln for ln in links if not ctx.is_allowed(ln["hub"])]
+    links = [ln for ln in links if not ctx.is_allowed(ln["hub"]) and ln["hub"] not in BURN_ADDRESSES]
     if links:
         ctx.ensure_codes([ln["hub"] for ln in links])
     for ln in links:

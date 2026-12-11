@@ -6,6 +6,7 @@ import logging
 import time
 from collections import defaultdict
 
+from .constants import BURN_ADDRESSES
 from .util import now_ts
 
 log = logging.getLogger("drainerwatch.freeze")
@@ -43,11 +44,12 @@ def targets(conn):
     custodial = {k for k, v in payout_kinds(conn).items() if v["kind"] == "custodial_deposit"}   # swept: no balance
     out = {}
     for r in rows:
-        if r["chain"] in FREEZABLE and (r["chain"], r["address"]) not in custodial:   # a W12 subject can be one too
+        if r["chain"] in FREEZABLE and (r["chain"], r["address"]) not in custodial and r["address"] not in BURN_ADDRESSES:   # a W12 subject can be one too
             out.setdefault((r["chain"], r["address"]), (r["chain"], r["address"], "drainer", r["address"], r["tier"]))
     q = "SELECT chain,drainer,wallet,role FROM payouts WHERE role IN (%s)" % ",".join("?" * len(FREEZE_ROLES))
     pays = sorted((p for p in conn.execute(q, FREEZE_ROLES) if (p["chain"], p["drainer"]) in tier
-                   and p["chain"] in FREEZABLE and (p["chain"], p["wallet"]) not in custodial),
+                   and p["chain"] in FREEZABLE and (p["chain"], p["wallet"]) not in custodial
+                   and p["wallet"] not in BURN_ADDRESSES),
                   key=lambda p: tier[(p["chain"], p["drainer"])])
     for p in pays:
         out.setdefault((p["chain"], p["wallet"]), (p["chain"], p["wallet"], p["role"], p["drainer"],

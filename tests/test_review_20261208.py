@@ -108,3 +108,39 @@ def test_idle_cross_chain_twin_is_capped_at_t3():
     assert rows[("arb", trusty)]["tier"] in ("T1", "T2")                  # own activity on that chain: not capped
     assert "twin_idle_capped" not in rows[("arb", trusty)]["labels"]
     assert rows.get(("bsc", other), {"tier": "T3"})["tier"] == "T3"
+
+
+# ---------- П1: burn addresses are never a subject, hub, payout wallet or freeze target ----------
+DEAD = "0x000000000000000000000000000000000000dead"
+
+
+def test_burn_constant_matches_tron_zero():
+    from drainerwatch.constants import BURN_ADDRESSES, ZERO
+    from drainerwatch.tron import TRON_ZERO
+    assert {ZERO, DEAD, TRON_ZERO} == set(BURN_ADDRESSES)
+
+
+def test_burn_address_is_never_subject_payout_or_cluster_link():
+    from drainerwatch import freeze, rollup, wallets
+    from drainerwatch.db import add_evidence
+    from drainerwatch.seeds import SeedSet
+    ctx = make_ctx()
+    c = ctx.conn
+    add_evidence(c, "base", DEAD, "deploy_drain", tx_hash(300), 1, 1_800_000_000,
+                 dict(victims=[a(0x901), a(0x902)], via="toplevel", deployer=a(0xDEB)))
+    for i in range(3):                                   # three drainers "paying" the burn address
+        d = a(0xD000 + i)
+        add_evidence(c, "eth", d, "deploy_drain", tx_hash(310 + i), 1, 1_800_000_000,
+                     dict(victims=[a(0x900 + i)], via="toplevel", deployer=a(0xDEB)))
+        c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'collector',NULL,1)", (d, DEAD))
+    scan.add_payout(c, "eth", a(0xD000), DEAD, "collector")
+    scan.update_payouts(c, "eth", a(0xD001), [dict(wallet=DEAD, role="operator", share=0.1)])
+    c.commit()
+    assert c.execute("SELECT txs FROM payouts WHERE drainer=? AND wallet=?", (a(0xD000), DEAD)).fetchone()[0] == 1
+    rows = rollup.rollup(c, SeedSet(), {})
+    assert not [r for r in rows if r["address"] == DEAD]                      # neither the base subject nor W12
+    assert not [r for r in rows if r.get("cluster")]                           # no R-A4 cluster through the burn
+    c.execute("UPDATE contracts SET tier='T1'")
+    assert all(t[1] != DEAD for t in freeze.targets(c))
+    contracts = [dict(chain="eth", address=a(0xD000), tier="T1", usd=1, payouts=[dict(wallet=DEAD, role="collector")])]
+    assert ("eth:" + DEAD) not in wallets.payload(c, contracts, [], [])

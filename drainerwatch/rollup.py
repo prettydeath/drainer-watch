@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 
 from . import bytecode, depsweep, fpguard, policy, tradeguard, wrules
-from .constants import (ALLOWLIST, CODEHASH_CLUSTER_MIN, INTEL_CSV, TRON_PULL_MULTI, CHAINS, AMM_FACTORIES, D4_MIN_TXS, D10_MIN_VICTIMS, D10_WINDOW, KIT_PUBLIC_CONTRACTS,
+from .constants import (ALLOWLIST, BURN_ADDRESSES, CODEHASH_CLUSTER_MIN, INTEL_CSV, TRON_PULL_MULTI, CHAINS, AMM_FACTORIES, D4_MIN_TXS, D10_MIN_VICTIMS, D10_WINDOW, KIT_PUBLIC_CONTRACTS,
                         KIT_VANITY_RE, MALICIOUS_CATEGORIES, MIN_USD, ONESHOT_T1_WORKERS, POOL_SELECTORS, TRON_ALLOWLIST, TRON_FEE_MIN_HITS,
                         OPERATOR_WALLET_T2, SERIAL_DEPLOYER_T2, TRON_PERM_T2, TRON_PREFUND_T2, VANITY_MIN_APPROVERS)
 from .detectors import assign_tier, score_of, window_hit
@@ -113,8 +113,8 @@ def load_verified(conn):
 def is_legit_subject(chain, addr, labels, dep=None, sels=None, allow=None):
     """Never flag: allowlisted addresses, wallet-attribution labelled with a non-malicious category, anything created by
     a known AMM factory (when the creator/factory is resolved), or a contract whose dispatcher has token0()+token1()
-    (AMM pair/pool)."""
-    if addr in (allow or {}).get(chain, ()):
+    (AMM pair/pool). Burn addresses are never a subject (nor a W12 / cluster payout link)."""
+    if addr in BURN_ADDRESSES or addr in (allow or {}).get(chain, ()):
         return True
     lb = labels.get((chain, addr))
     if lb and lb[1] not in MALICIOUS_CATEGORIES:

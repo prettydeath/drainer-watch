@@ -224,6 +224,9 @@ SEL_SYMBOL = "0x" + selector("symbol()")
 SEL_DECIMALS = "0x" + selector("decimals()")
 
 ZERO = "0x" + "0" * 40
+# burn addresses: token sinks, never a drainer subject, hub, payout / operator wallet or freeze target (review 08.12, P1).
+# TRON: T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb = base58 of 0x41 + 20 zero bytes (tron.TRON_ZERO)
+BURN_ADDRESSES = frozenset({ZERO, "0x000000000000000000000000000000000000dead", "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"})
 
 # Red-flag (drainer kit) function names; only capitalised kit names (plain claim() is far too common).
 REDFLAG_NAMES = ["Claim()", "ClaimReward()", "ClaimRewards()", "SecurityUpdate()", "Connect()", "Execute()",
