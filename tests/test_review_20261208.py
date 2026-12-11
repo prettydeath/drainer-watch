@@ -59,3 +59,28 @@ def test_k7_ignores_max_approvals_emitted_after_the_pull():
     ctx.chunk_tr, ctx.chunk_ap = parse_logs(before)
     scan.k7k8(ctx, {})
     assert any(e["type"] == "batch_approval_drain" for e in ctx.pev)
+
+
+# ---------- П9: a custodial deposit address is never promoted to operator_wallet ----------
+def _w12(custodial):
+    from drainerwatch import rollup
+    from drainerwatch.db import add_evidence
+    from drainerwatch.seeds import SeedSet
+    ctx = make_ctx()
+    c, w = ctx.conn, a(0x77)
+    for i in range(3):
+        d = a(0xD000 + i)
+        add_evidence(c, "eth", d, "deploy_drain", tx_hash(200 + i), 1, 1_800_000_000,
+                     dict(victims=[a(0x900 + i)], via="toplevel", deployer=a(0xDEB)))
+        c.execute("INSERT INTO payouts(chain,drainer,wallet,role,share,txs) VALUES('eth',?,?,'collector',NULL,1)", (d, w))
+    if custodial:
+        c.execute("INSERT INTO payout_class VALUES('eth',?,'custodial_deposit',?,NULL,'{}',1)", (w, a(0xF0)))
+    c.commit()
+    return {r["address"]: r for r in rollup.rollup(c, SeedSet(), {})}[w]
+
+
+def test_custodial_deposit_is_not_an_operator_wallet():
+    plain = _w12(False)
+    assert plain["tier"] == "T2" and "operator_wallet_multi" in plain["labels"]       # control: W12 as before
+    r = _w12(True)
+    assert r["tier"] == "T3" and r["labels"] == ["custodial_deposit"]                  # kept as a VASP lead, lowest tier

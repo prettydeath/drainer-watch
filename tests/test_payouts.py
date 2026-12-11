@@ -215,7 +215,8 @@ def test_custodial_note_never_changes_the_tier():
     c.execute("DELETE FROM payout_class")
     without = {r["address"]: r for r in rollup.rollup(c, SeedSet(), {})}
     assert "custodial_deposit" in with_kind[w]["labels"] and "custodial_deposit" not in without[w]["labels"]
-    assert with_kind[w]["tier"] == without[w]["tier"] and with_kind[w]["score"] == without[w]["score"]
+    assert with_kind[w]["tier"] == without[w]["tier"] == "T3"
+    assert "operator_wallet" not in with_kind[w]["labels"] and with_kind[w]["score"] <= without[w]["score"]   # P9
     assert {k: r["tier"] for k, r in with_kind.items()} == {k: r["tier"] for k, r in without.items()}
 
 

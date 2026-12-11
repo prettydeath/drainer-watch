@@ -754,8 +754,10 @@ def operator_wallets(conn, rows, labels, allow, codes):
     """W12 payout wallet of several drainers (label key `operator_wallet` kept for compatibility: the wallet may be an
     affiliate, an operator or a collector): an address (not a known contract, not legitimate) recorded as payout wallet
     (split share, customer, collector, receiver, kit fee) of >= 2 distinct flagged drainers -> `operator_wallet` (T3);
-    >= OPERATOR_WALLET_T2 drainers with their OWN behavioural T1/T2 -> `operator_wallet_multi` (T2). A custodial
-    deposit / energy-payment wallet (payclass.py) gets that label too, with no effect on the tier. Mutates rows."""
+    >= OPERATOR_WALLET_T2 drainers with their OWN behavioural T1/T2 -> `operator_wallet_multi` (T2). An energy-payment
+    wallet (payclass.py) gets that label too. A custodial deposit address (payclass.py) is one account at an exchange /
+    payment service: it stays a subject (lowest tier, label `custodial_deposit`: a VASP request identifies it) but is
+    never an `operator_wallet` and W12 never raises it (review 08.12, P9). Mutates rows."""
     by_key = {(r["chain"], r["address"]): r for r in rows}
     per = defaultdict(set)
     from . import payclass
@@ -769,10 +771,14 @@ def operator_wallets(conn, rows, labels, allow, codes):
         c = codes.get((chain, w))
         if c and c["size"]:
             continue
+        kind = (kinds.get((chain, w)) or {}).get("kind")
+        if kind == "custodial_deposit":    # one account at an exchange / payment service: a VASP request, not an
+            _add_subject(rows, by_key, chain, w, {kind}, "T3", codes)   # operator wallet; never raised by W12
+            continue
         strong = [d for d in drs if _own_strong(by_key[(chain, d)])]
         lb = {"operator_wallet"} | ({"operator_wallet_multi"} if len(strong) >= OPERATOR_WALLET_T2 else set())
-        if (chain, w) in kinds:
-            lb.add(kinds[(chain, w)]["kind"])
+        if kind:
+            lb.add(kind)
         _add_subject(rows, by_key, chain, w, lb, "T2" if "operator_wallet_multi" in lb else "T3", codes)
 
 

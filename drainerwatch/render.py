@@ -296,7 +296,7 @@ def build_payload(conn, now=None):
                 r["type"], json.loads(r["detail"] or "{}"))))
     for r in crow:                     # W12: which role the wallet had with each drainer (first evidence row)
         k = (r["chain"], r["address"])
-        if "operator_wallet" in (r["labels"] or "") and k in by_wallet:
+        if ("operator_wallet" in (r["labels"] or "") or "custodial_deposit" in (r["labels"] or "")) and k in by_wallet:
             ev[k].insert(0, dict(type="payout_roles", tx=None, ts=r["last_seen"] or "",
                                  detail=payout_roles_text(by_wallet[k], kinds.get(k))))
     dep = {(r["chain"], r["address"]): dict(r) for r in conn.execute("SELECT * FROM contract_deployer")}
