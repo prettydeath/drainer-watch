@@ -299,14 +299,33 @@ def legs_by_wallet(legs):
     return out
 
 
-def store_approvals(ctx, approvals, ts):
+def spend_approvals(approvals, transfers):
+    """ids of Approval logs that come AFTER a Transfer of the same token out of the same owner in the same tx: the
+    allowance update emitted by transferFrom (OpenZeppelin < 4.5 and others), i.e. a spend of an existing approval, not
+    a new one. Ordered by log index; logs without one are never treated as spends."""
+    first_out = {}
+    for t in transfers:
+        if t.get("li") is None or not t["value"]:
+            continue
+        k = (t["tx"], t["frm"], t["token"])
+        first_out[k] = min(first_out.get(k, t["li"]), t["li"])
+    return {id(a) for a in approvals if a.get("li") is not None
+            and first_out.get((a["tx"], a["owner"], a["token"]), a["li"]) < a["li"]}
+
+
+def store_approvals(ctx, approvals, ts, transfers=()):
     """Keep ERC-20 approvals only for spenders worth tracking (seed / known drainer / >=3 distinct owners in the chunk),
-    never allowlisted ones: storing every approval would be millions of rows."""
+    never allowlisted ones: storing every approval would be millions of rows. Each row carries the timestamp of its
+    own block (ts = chunk fallback). An Approval emitted after a Transfer out of the owner in the same tx (allowance
+    update by transferFrom) still tells D3 that the owner had approved the spender, but it must not stand in for the
+    approval itself: it is stored only when no row for (owner, spender, token) exists, so the real approval tx / time
+    is never replaced by the drain tx (approve -> drain delay, retention keeps the newest row per owner/spender)."""
     owners = defaultdict(set)
     for a in approvals:
         if a["kind"] == "approval" and a["value"] > 0:
             owners[a["spender"]].add(a["owner"])
-    n = 0
+    spent = spend_approvals(approvals, transfers)
+    keep = []
     for a in approvals:
         if a["kind"] != "approval" or a["value"] == 0 or ctx.is_allowed(a["spender"]) or a["spender"] == ZERO:
             continue
@@ -314,12 +333,20 @@ def store_approvals(ctx, approvals, ts):
         if sp in ctx.public_spenders:
             continue
         if sp in ctx.known_spenders or ctx.seeds.has(ctx.chain, sp) or len(owners[sp]) >= 3:
-            ctx.conn.execute("INSERT OR IGNORE INTO approvals(chain,owner,spender,token,tx,block,ts) VALUES(?,?,?,?,?,?,?)",
-                             (ctx.chain, a["owner"], sp, a["token"], a["tx"], a["block"], ts))
-            ctx.owner_spenders[a["owner"]].add(sp)
-            n += 1
-            if n >= 5000:
+            keep.append(a)
+            if len(keep) >= 5000:
                 break
+    bts = ctx.ts_of(sorted({a["block"] for a in keep if a.get("block")})) if keep else {}
+    n = 0
+    for a in keep:
+        sp = a["spender"]
+        ctx.owner_spenders[a["owner"]].add(sp)
+        if id(a) in spent and ctx.conn.execute("SELECT 1 FROM approvals WHERE chain=? AND owner=? AND spender=? AND "
+                                               "token=?", (ctx.chain, a["owner"], sp, a["token"])).fetchone():
+            continue
+        ctx.conn.execute("INSERT OR IGNORE INTO approvals(chain,owner,spender,token,tx,block,ts) VALUES(?,?,?,?,?,?,?)",
+                         (ctx.chain, a["owner"], sp, a["token"], a["tx"], a["block"], bts.get(a["block"]) or ts))
+        n += 1
     ctx.stats["approvals_kept"] += n
 
 
@@ -339,7 +366,7 @@ def process_chunk(ctx, a, b, logs, txmeta=None):
     ctx.stats["approvals"] += len(ap)
     chain = ctx.chain
     cts = ctx.ts_of([b]).get(b) or now_ts()
-    store_approvals(ctx, ap, cts)
+    store_approvals(ctx, ap, cts, tr)
 
     # D1
     ev1, legs1 = detectors.d1_seed_activity(chain, tr, ap, ctx.seeds)
@@ -1123,8 +1150,10 @@ def k7k8(ctx, inputs):
     if not ctx.chunk_ap:
         return
     aps, trs = defaultdict(list), defaultdict(list)
+    spent = spend_approvals(ctx.chunk_ap, ctx.chunk_tr)   # allowance updates emitted after the pull: not "approved, then"
     for a in ctx.chunk_ap:
-        aps[a["tx"]].append(a)
+        if id(a) not in spent:
+            aps[a["tx"]].append(a)
     for t in ctx.chunk_tr:
         if t["tx"] in aps:
             trs[t["tx"]].append(t)

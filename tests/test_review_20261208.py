@@ -1,0 +1,61 @@
+"""Regressions from the analyst review of 08.12.2026 (public package part)."""
+from drainerwatch import scan
+from drainerwatch.rpc import parse_logs
+from tests.helpers import a, approval_log, make_ctx, transfer_log, tx_hash
+
+TOKEN, OWNER, SPENDER, OUT = a(0x70), a(0x10), a(0x5B), a(0x99)
+
+
+# ---------- П18: approvals table, Approval after Transfer in the same tx ----------
+def _rows(ctx):
+    return [tuple(r) for r in ctx.conn.execute("SELECT owner,spender,tx,block,ts FROM approvals ORDER BY ts")]
+
+
+def test_spend_approval_after_transfer_does_not_replace_real_approval():
+    ctx = make_ctx()
+    ctx.known_spenders = {SPENDER}
+    # chunk 1: the owner approves the spender (block 100)
+    tr, ap = parse_logs([approval_log(tx_hash(1), TOKEN, OWNER, SPENDER, 10 ** 30, block=100, li=3)])
+    scan.store_approvals(ctx, ap, 9, tr)
+    # chunk 2: transferFrom by the spender: Transfer, then the allowance update Approval (OZ < 4.5) at block 500
+    tr, ap = parse_logs([transfer_log(tx_hash(2), TOKEN, OWNER, OUT, 5, block=500, li=7),
+                         approval_log(tx_hash(2), TOKEN, OWNER, SPENDER, 10 ** 30 - 5, block=500, li=8)])
+    assert scan.spend_approvals(ap, tr) == {id(ap[0])}
+    scan.store_approvals(ctx, ap, 9, tr)
+    rows = _rows(ctx)
+    assert [r[2] for r in rows] == [tx_hash(1)]                 # the real approval tx is kept, not the drain tx
+    assert rows[0][4] == 1_800_000_000 + 100                     # its own block time, not the chunk fallback
+    assert SPENDER in ctx.owner_spenders[OWNER]
+
+
+def test_spend_approval_kept_when_no_earlier_row_and_permit_before_transfer_is_real():
+    ctx = make_ctx()
+    ctx.known_spenders = {SPENDER}
+    # permit executed then used in the same tx: Approval BEFORE Transfer -> a real approval
+    tr, ap = parse_logs([approval_log(tx_hash(3), TOKEN, OWNER, SPENDER, 50, block=200, li=1),
+                         transfer_log(tx_hash(3), TOKEN, OWNER, OUT, 5, block=200, li=2)])
+    assert scan.spend_approvals(ap, tr) == set()
+    scan.store_approvals(ctx, ap, 9, tr)
+    assert [r[2] for r in _rows(ctx)] == [tx_hash(3)]
+    # an allowance update for an owner/spender we never saw approve (approval older than the window): still stored
+    o2 = a(0x11)
+    tr, ap = parse_logs([transfer_log(tx_hash(4), TOKEN, o2, OUT, 5, block=300, li=0),
+                         approval_log(tx_hash(4), TOKEN, o2, SPENDER, 7, block=300, li=1)])
+    scan.store_approvals(ctx, ap, 9, tr)
+    assert (o2, SPENDER, tx_hash(4), 300, 1_800_000_300) in _rows(ctx)
+
+
+def test_k7_ignores_max_approvals_emitted_after_the_pull():
+    from drainerwatch.constants import UINT256_MAX
+    ctx = make_ctx()
+    h = tx_hash(5)
+    after = [transfer_log(h, TOKEN, OWNER, OUT, 10 ** 20, li=0),
+             approval_log(h, TOKEN, OWNER, a(0x5C), UINT256_MAX, li=1),
+             approval_log(h, TOKEN, OWNER, a(0x5D), UINT256_MAX, li=2)]
+    ctx.chunk_tr, ctx.chunk_ap = parse_logs(after)
+    scan.k7k8(ctx, {})
+    assert not any(e["type"] == "batch_approval_drain" for e in ctx.pev)
+    before = [dict(x, logIndex=hex(2 - i)) for i, x in enumerate(after)]        # same logs, approvals first
+    ctx.chunk_tr, ctx.chunk_ap = parse_logs(before)
+    scan.k7k8(ctx, {})
+    assert any(e["type"] == "batch_approval_drain" for e in ctx.pev)
