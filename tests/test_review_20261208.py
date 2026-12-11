@@ -84,3 +84,27 @@ def test_custodial_deposit_is_not_an_operator_wallet():
     assert plain["tier"] == "T2" and "operator_wallet_multi" in plain["labels"]       # control: W12 as before
     r = _w12(True)
     assert r["tier"] == "T3" and r["labels"] == ["custodial_deposit"]                  # kept as a VASP lead, lowest tier
+
+
+# ---------- П11: an idle K14 twin keeps its labels, not a Likely / Confirmed tier ----------
+def test_idle_cross_chain_twin_is_capped_at_t3():
+    from drainerwatch import rollup
+    from drainerwatch.db import add_evidence
+    from drainerwatch.seeds import SeedSet
+    trusty = "0x0007039b77d22042afc1a9c3b3da11837b730000"        # MS Drainer public contract (KIT_PUBLIC_CONTRACTS)
+    other = a(0xABC)
+    ctx = make_ctx()
+    c = ctx.conn
+    for addr in (trusty, other):
+        add_evidence(c, "bsc", addr, "cross_chain", f"xchain:eth:{addr}", None, 1_800_000_000,
+                     dict(linked_chain="eth", linked_tier="T1", skeleton="s"))
+    add_evidence(c, "arb", trusty, "cross_chain", f"xchain:eth:{trusty}", None, 1_800_000_000,
+                 dict(linked_chain="eth", linked_tier="T1", skeleton="s"))
+    add_evidence(c, "arb", trusty, "bait_payable", tx_hash(9), 5, 1_800_000_000, dict(victim=a(0x901), public=True))
+    c.commit()
+    rows = {(r["chain"], r["address"]): r for r in rollup.rollup(c, SeedSet(), {})}
+    idle = rows[("bsc", trusty)]
+    assert idle["tier"] == "T3" and {"kit_public", "cross_chain_t1", "twin_idle_capped"} <= set(idle["labels"])
+    assert rows[("arb", trusty)]["tier"] in ("T1", "T2")                  # own activity on that chain: not capped
+    assert "twin_idle_capped" not in rows[("arb", trusty)]["labels"]
+    assert rows.get(("bsc", other), {"tier": "T3"})["tier"] == "T3"

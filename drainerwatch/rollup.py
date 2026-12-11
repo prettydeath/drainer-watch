@@ -65,8 +65,8 @@ UNVERIFIED_SPLIT_KEEP = {"kit_signature", "owner_gated_puller", "family_match", 
                          "bait_payable", "kit_exact", "kit_public", "pays_known_operator", "ms_deadline", "vanity_drainer"}
 # own evidence that was capped: never re-raised by cross-chain twins (K14) or cluster inheritance
 CAPPED_LABELS = {"unpriced_capped", "verified_capped", "tron_split_capped", "unverified_split_capped",
-                 "service_sweep_capped", "custody_contract_capped", tradeguard.CAP_TRADE, tradeguard.CAP_SETTLE,
-                 depsweep.CAP}
+                 "service_sweep_capped", "custody_contract_capped", "twin_idle_capped", tradeguard.CAP_TRADE,
+                 tradeguard.CAP_SETTLE, depsweep.CAP}
 # any cap (own evidence judged a service / trade / weak-only): such a row neither lends its tier to a cluster nor is
 # raised by W12 / W13 re-tiering (that would re-read WEAK labels the policy already discounted)
 ANY_CAP = CAPPED_LABELS | policy.CAP_LABELS
@@ -574,6 +574,9 @@ def rollup(conn, seeds, labels, now=None):
                 and len(victims) < 2 and not lb & UNVERIFIED_SPLIT_KEEP:
             tier = "T3"                    # no source verification on this chain (our Etherscan plan): a one-victim split
             lb.add("unverified_split_capped")   # needs a kit fingerprint, a kit share (W11) or other behaviour for T2
+        if tier in ("T1", "T2") and set(p["types"]) == {"cross_chain"} and not victims and not n_dr:
+            tier = "T3"                    # idle K14 twin: same code as a flagged contract elsewhere, but no tx, drain or
+            lb.add("twin_idle_capped")     # victim of its own on this chain (code / address labels alone): a lead only
         c = codes.get((chain, addr))
         ts = p["ts"]                       # no drain timestamps: first/last stay unknown (carried over below)
         src = seeds.get(chain, addr)[1] if "seed" in lb else "detector"
