@@ -10,6 +10,9 @@ every stored subject, not only new finds.
     least one observed pull from a third party.
   * legit_code (codeclass) caps at T3, unless a kit fingerprint is present (kit evidence wins).
   * service shapes (deposit sweeps, gasless relayers, payment fan-out) cap at T3 unless a kit fingerprint is present.
+  * shared code (review 08.12, P3): a contract whose exact code hash is deployed at >= SHARED_CODE_MIN addresses (Safe
+    modules, wallet proxies), that is not drainer code, has no kit evidence, and whose pulls stay in the contract itself
+    (>= half of the legs) with every other leg in a stablecoin, caps at T3 (`shared_code_capped`).
   * WEAK labels (measured zero or near-zero precision) are T3-only signals: the tier is recomputed without them, so they
     never lift a tier alone or in combination with each other.
   * T2 otherwise from the remaining labels (rollup's own rules, capped at T2), with two rescues of measured TP classes:
@@ -21,6 +24,7 @@ import statistics
 from collections import Counter, defaultdict
 
 from . import codeclass
+from .constants import STABLES
 from .detectors import assign_tier
 
 RANK = {"T1": 1, "T2": 2, "T3": 3}
@@ -57,7 +61,12 @@ PULL_EVIDENCE = {"kit_pull", "split_pull", "split_xtx", "multi_victim_pull", "eo
                  "safe_spender_pull", "full_balance_pull", "perm_hijack_drain", "deploy_drain", "router_sweep",
                  "fake_call_contract", "phish_multicall", "nft_operator_pull", "seaport_zero"}
 SPLIT_SHAPE = {"split_xtx", "share_grid"}           # count only on drainer-shaped contracts (never EOAs / services)
-CAP_LABELS = {"legit_code_capped", "service_shape_capped", "weak_only_capped"}
+CAP_LABELS = {"legit_code_capped", "service_shape_capped", "weak_only_capped", "shared_code_capped"}
+SHARED_CODE_MIN = 200       # exact code hash at this many addresses (codes table): shared infrastructure code
+SHARED_SELF_SHARE = 0.5     # ... with at least this share of its pull legs kept in the contract itself
+# kit evidence that keeps a shared-code subject out of the shared_code cap (with STRONG)
+KIT_KEEP = {"kit_exact", "kit_public", "owner_gated_puller", "family_match", "owner_collect", "ms_deadline",
+            "batch_approval_drain", "kit_deposit", "gen_back_transfer", "cross_chain_t1", "wa_scam"}
 DAY = 86400
 
 
@@ -138,6 +147,29 @@ class Context:
             self.legs[(r["chain"], r["drainer"])].append((r["ts"], r["victim"], r["recipient"], r["amount"], r["usd"]))
         self.stats = {}
         self.cc = {}
+        self._hash_n = None
+
+    def code_hash_count(self, h):
+        """Addresses holding exactly this code hash (one GROUP BY over `codes`, on first use)."""
+        if self._hash_n is None:
+            self._hash_n = {r[0]: r[1] for r in self.conn.execute(
+                "SELECT code_hash, COUNT(*) FROM codes WHERE code_hash IS NOT NULL GROUP BY code_hash HAVING COUNT(*) >= ?",
+                (SHARED_CODE_MIN,))}
+        return self._hash_n.get(h, 0) if h else 0
+
+    def shared_code(self, r, cc):
+        """P3: shared infrastructure code pulling into itself / stablecoins, no kit evidence (see the module doc)."""
+        if cc == "drainer_code" or not r.get("is_contract") or set(r["labels"]) & (STRONG | KIT_KEEP):
+            return False
+        if self.code_hash_count(r.get("code_hash")) < SHARED_CODE_MIN:
+            return False
+        legs = self.conn.execute("SELECT recipient, token FROM drains WHERE chain=? AND drainer=?",
+                                 (r["chain"], r["address"])).fetchall()
+        if not legs:
+            return False
+        stable = STABLES.get(r["chain"], set())
+        own = sum(1 for x in legs if x[0] == r["address"])
+        return own >= SHARED_SELF_SHARE * len(legs) and all(x[0] == r["address"] or x[1] in stable for x in legs)
 
     def stat(self, k):
         if k not in self.stats:
@@ -246,6 +278,8 @@ def apply(ctx, rows, final=False):
         shapes = shapes_by_addr.get((r["address"], r.get("code_hash")), set())
         harm = "eoa_spender_multi" in lb and ("wa_scam" in lb or harm_ok(ctx.stat(k)))
         t, cap = policy_tier(r, cc, shapes, k in crew, harm)
+        if t != "T3" and ctx.shared_code(r, cc):
+            t, cap = "T3", "shared_code_capped"
         if RANK[t] > RANK[r["tier"]]:
             r["tier"] = t
             if cap:

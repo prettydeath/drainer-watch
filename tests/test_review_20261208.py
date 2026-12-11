@@ -144,3 +144,32 @@ def test_burn_address_is_never_subject_payout_or_cluster_link():
     assert all(t[1] != DEAD for t in freeze.targets(c))
     contracts = [dict(chain="eth", address=a(0xD000), tier="T1", usd=1, payouts=[dict(wallet=DEAD, role="collector")])]
     assert ("eth:" + DEAD) not in wallets.payload(c, contracts, [], [])
+
+
+# ---------- П3: very common shared code pulling into itself / stablecoins is capped at T3 ----------
+def _shared(n_hash, recipient_self=True, token=TOKEN):
+    from drainerwatch import rollup
+    from drainerwatch.db import add_evidence
+    from drainerwatch.seeds import SeedSet
+    ctx = make_ctx()
+    c, subj = ctx.conn, a(0x5AFE)
+    h = "0x" + "ab" * 32
+    c.executemany("INSERT INTO codes(chain,address,code_hash,size,skeleton,selectors) VALUES('base',?,?,171,'k','[]')",
+                  [(a(0x100000 + i), h) for i in range(n_hash - 1)] + [(subj, h)])
+    for i in range(3):
+        add_evidence(c, "base", subj, "deploy_drain", tx_hash(400 + i), 1, 1_800_000_000,
+                     dict(victims=[a(0x900 + i)], via="toplevel", deployer=a(0xDEB)))
+        c.execute("INSERT INTO drains(chain,tx,log_index,ts,victim,drainer,token,symbol,decimals,amount,usd,recipient) "
+                  "VALUES('base',?,0,1800000000,?,?,?,'X',6,'5',5,?)",
+                  (tx_hash(400 + i), a(0x900 + i), subj, token, subj if recipient_self else a(0xBAD)))
+    c.commit()
+    return {r["address"]: r for r in rollup.rollup(c, SeedSet(), {})}[subj]
+
+
+def test_shared_code_pulling_into_itself_is_capped():
+    assert _shared(199)["tier"] == "T2"                                   # control: not common enough
+    r = _shared(200)
+    assert r["tier"] == "T3" and "shared_code_capped" in r["labels"]
+    assert _shared(200, recipient_self=False)["tier"] == "T2"            # loot leaves to a third wallet: no cap
+    usdc_base = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+    assert _shared(200, recipient_self=False, token=usdc_base)["tier"] == "T2"   # all to a third wallet, even in USDC
