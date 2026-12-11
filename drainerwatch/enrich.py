@@ -504,12 +504,13 @@ class _EsSource:
     successful, value > 0). Cursor = block, oldest first, one page per action."""
     ACTIONS = ("tokentx", "txlist", "txlistinternal")
 
-    def __init__(self, es, chain, prices, cap):
+    def __init__(self, es, chain, prices, cap, deadline=None):
         self.es, self.chain, self.prices, self.cap = es, chain, prices, cap
         self.used = 0
+        self.deadline = deadline                     # time.monotonic() of the walk's time box: no new call after it
 
     def ok(self):
-        return self.es.enabled and self.chain not in self.es.unsupported and self.cap[0] >= len(self.ACTIONS)
+        return self.es.enabled and self.chain not in self.es.unsupported and self.cap[0] >= len(self.ACTIONS)             and _before(self.deadline)
 
     def outflows(self, addr, cursors):
         """-> (transfers out of addr, new cursors, full page seen) or None (budget / API failure)."""
@@ -563,7 +564,7 @@ class _TronSource:
         self.used = 0
 
     def ok(self):
-        return not self.tg.limited and self.cap[0] >= len(self.ACTIONS)
+        return not self.tg.limited and self.cap[0] >= len(self.ACTIONS) and _before(getattr(self.tg, "deadline", None))
 
     def outflows(self, addr, cursors):
         from .tron import to_base58
@@ -617,21 +618,26 @@ class _TronSource:
         return out, new, full
 
 
+def _before(deadline):
+    return deadline is None or time.monotonic() < deadline
+
+
 class _RpcSource:
     """Fallback for EVM chains Etherscan does not serve (BSC / Base on the free plan): eth_getLogs of Transfer events
     FROM the address, filtered to the chain's stablecoins and wrapped native (priced tokens only; no native coin, no
     unpriced tokens). Cursor = next block; one WALK_RPC_SPAN range per call."""
     ACTIONS = ("logs",)
 
-    def __init__(self, rpc, chain, prices, cap):
+    def __init__(self, rpc, chain, prices, cap, deadline=None):
         self.rpc, self.chain, self.prices, self.cap = rpc, chain, prices, cap
         self.used = 0
+        self.deadline = deadline                     # time.monotonic() of the walk's time box: no new call after it
         self.head = None
         self.tokens = sorted(set(STABLES.get(chain, ())) | set(WRAPPED_NATIVE.get(chain, {})))
         self.dec = {}
 
     def ok(self):
-        return bool(self.tokens) and self.cap[0] >= 2
+        return bool(self.tokens) and self.cap[0] >= 2 and _before(self.deadline)
 
     def _call(self, fn, *a, **kw):
         self.used += 1
@@ -658,7 +664,7 @@ class _RpcSource:
                         "topics": [TOPIC_TRANSFER, "0x" + "0" * 24 + addr[2:]]}], retries=2)
                     break
                 except HttpError:
-                    if span <= 500 or not self.ok():
+                    if span <= 500 or not self.ok():   # also stops halving once the time box is over
                         raise
                     span //= 4
             ts = self._call(self.rpc.block_times, sorted({hx(lg.get("blockNumber")) for lg in logs})) if logs else {}
@@ -809,9 +815,9 @@ def walk_payouts(conn, es, labels, prices, budget=None, rpcs=None, tg=None, tron
                 s.tg.deadline = t_end
         elif chain in EVM_CHAINS:
             if es is not None and es.enabled and chain not in es.unsupported:
-                s = _EsSource(es, chain, prices, es_cap)
+                s = _EsSource(es, chain, prices, es_cap, t_end)
             elif rpcs and chain in rpcs:
-                s = _RpcSource(rpcs[chain], chain, prices, rpc_cap)
+                s = _RpcSource(rpcs[chain], chain, prices, rpc_cap, t_end)
         srcs[chain] = s
         return s
 
@@ -822,7 +828,7 @@ def walk_payouts(conn, es, labels, prices, budget=None, rpcs=None, tg=None, tron
         s = source(chain)
         if isinstance(s, _EsSource) and chain in es.unsupported:       # the plan refused this chain mid-run
             retired.append(s)
-            s = srcs[chain] = _RpcSource(rpcs[chain], chain, prices, rpc_cap) if rpcs and chain in rpcs else None
+            s = srcs[chain] = _RpcSource(rpcs[chain], chain, prices, rpc_cap, t_end) if rpcs and chain in rpcs else None
         if s is None:
             continue
         if not s.ok():
@@ -837,7 +843,7 @@ def walk_payouts(conn, es, labels, prices, budget=None, rpcs=None, tg=None, tron
             skip_of[chain] = sk
         done = _walk_wallet(conn, s, chain, w, st, labels, skip_of[chain] - {w}, stats)
         _walk_save(conn, chain, w, st, now, done)
-        if not done and s.ok():                     # API failure with budget left: back off instead of retrying first
+        if not done and s.ok():                     # API failure with budget and time left: back off instead of retrying first
             meta_set(conn, f"walkerr:{chain}:{w}", now)
         conn.commit()
         walked += done

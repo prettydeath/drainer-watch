@@ -173,3 +173,27 @@ def test_shared_code_pulling_into_itself_is_capped():
     assert _shared(200, recipient_self=False)["tier"] == "T2"            # loot leaves to a third wallet: no cap
     usdc_base = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
     assert _shared(200, recipient_self=False, token=usdc_base)["tier"] == "T2"   # all to a third wallet, even in USDC
+
+
+def test_walk_sources_stop_at_the_time_box():
+    """11.12: one slow wallet on a public RPC (eth_getLogs halving, 40 s timeouts) ran walk_payouts for 22 min past its
+    240 s box and timed out the merge job. A source past its deadline makes no new call."""
+    import time
+    from drainerwatch import enrich
+
+    class SlowRpc:
+        calls = 0
+
+        def block_number(self):
+            self.calls += 1
+            return 1_000_000
+
+        def call(self, *a, **kw):
+            self.calls += 1
+            return []
+
+    rpc = SlowRpc()
+    src = enrich._RpcSource(rpc, "base", {}, [40], deadline=time.monotonic() - 1)
+    assert src.outflows("0x" + "1" * 40, {}) is None and rpc.calls == 0
+    live = enrich._RpcSource(rpc, "base", {}, [40], deadline=time.monotonic() + 60)
+    assert live.outflows("0x" + "1" * 40, {}) is not None and rpc.calls > 0
