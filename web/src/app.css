@@ -42,7 +42,12 @@ body { font-size: 16px; line-height: 1.5; }
 .small { font-size: 13.5px; }
 
 /* masthead + section rhythm */
-.mast { display: flex; align-items: flex-end; gap: 20px; padding: 28px 0 16px; border-bottom: 2px solid var(--foreground); }
+.mast { position: relative; isolation: isolate; display: flex; align-items: flex-end; gap: 20px; padding: 28px 0 16px; border-bottom: 3px solid var(--brand); }
+/* brand lattice: converging arrows dissolving into the page from the right edge of the masthead */
+.mast::after { content: ""; position: absolute; z-index: -1; right: 0; top: 0; bottom: 0; width: min(46%, 520px); pointer-events: none;
+  background: url("./pattern.svg") right -24px top -40px / 120px 120px; opacity: var(--lattice-a);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 75%); mask-image: linear-gradient(to right, transparent, #000 75%); }
+.mast .brand .mark { flex: none; border-radius: 5px; }
 .mast .brand { font-size: 15px; color: var(--muted-foreground); margin: 0 0 4px; display: flex; gap: 8px; align-items: center; }
 .mast h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -.01em; line-height: 1.15; max-width: 46ch; }
 .mast h1 .n { font-variant-numeric: tabular-nums lining-nums; }
@@ -229,13 +234,13 @@ svg.scope { width: 100%; min-width: 340px; height: auto; display: block; }
 }
 @media print {
   body { background: #fff; }
-  .mast .tools, .filters, .closex, .toc { display: none !important; }
+  .mast .tools, .filters, .closex, .toc, .mast::after { display: none !important; }
   .scrim { position: static; background: none; padding: 0; }
   .has-open .desk { display: none; }
 }
 .two > div { min-width: 0; } .ledger-wrap { overflow-x: auto; }
 .mbars .track { display: block; } .scope-card { position: sticky; top: 16px; } @media (max-width: 1180px) { .scope-card { position: static; } }
-@media (max-width: 640px) { .mast .brand { padding-right: 46px; } }
+@media (max-width: 640px) { .mast .brand { padding-right: 46px; } .mast::after { display: none; } }
 
 /* ---------- production additions (not in the mockup) ---------- */
 html { scroll-behavior: auto; }

@@ -3,9 +3,9 @@
 <p align="center">
   <a href="https://github.com/prettydeath/drainer-watch/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/prettydeath/drainer-watch/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/prettydeath/drainer-watch/actions/workflows/watch.yml"><img alt="watch" src="https://github.com/prettydeath/drainer-watch/actions/workflows/watch.yml/badge.svg"></a>
-  <img alt="chains" src="https://img.shields.io/badge/chains-Ethereum%20%C2%B7%20BNB%20Chain%20%C2%B7%20Base%20%C2%B7%20TRON-1A2330">
-  <img alt="python" src="https://img.shields.io/badge/python-3.11%2B-blue">
-  <img alt="license" src="https://img.shields.io/badge/license-MIT-green">
+  <img alt="chains" src="https://img.shields.io/badge/chains-Ethereum%20%C2%B7%20BNB%20Chain%20%C2%B7%20Base%20%C2%B7%20TRON-0F1A2A">
+  <img alt="python" src="https://img.shields.io/badge/python-3.11%2B-0F1A2A">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-D42F36">
 </p>
 
 <h3 align="center">Wallet drainers caught on chain: who took the money, where it went, and what can still be frozen.</h3>

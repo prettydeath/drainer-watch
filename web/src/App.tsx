@@ -153,7 +153,7 @@ function Desk({ model, theme, toggle }: { model: Model; theme: string; toggle: (
       <header className="mast">
         <div>
           <p className="brand">
-            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1.5" y="3" width="15" height="12.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M1.5 6.5h15M5 3V1.5h5V3" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
+            <img className="mark" src={`${import.meta.env.BASE_URL}favicon.svg`} width="26" height="26" alt="" />
             <span>{t('app.brand', { stamp: fmtStamp(model.data.generated_at) })}{stale ? <span className="stale">{t('app.stale', { ago: ago(model.data.generated_at) })}</span> : null}</span>
           </p>
           {h.drainers ? (
