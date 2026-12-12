@@ -132,6 +132,8 @@ def test_kit_evidence_wins_over_poison_labels_and_legit_names():
     c, x = ctx.conn, a(0xD1)
     add_evidence(c, "eth", x, "approval_fingerprint", tx_hash(1), 1, TS, dict(victim=a(0x51), token=USDT, kit="ms"))
     add_evidence(c, "eth", x, "poison_zero", tx_hash(2), 1, TS, dict(victim=a(0x52)))
+    c.execute("INSERT INTO drains(chain,tx,log_index,ts,victim,drainer,token,symbol,decimals,amount,usd,recipient) "
+              "VALUES('eth',?,0,?,?,?,?,'USDT',6,'40',40,?)", (tx_hash(3), TS, a(0x51), x, USDT, a(0xC0)))
     c.execute("INSERT INTO verified_cache VALUES('eth',?,1,'GnosisSafe',0,NULL,NULL,NULL,0)", (x,))
     c.commit()
     (r,) = rollup.rollup(c, SeedSet(), {})

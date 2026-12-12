@@ -270,7 +270,7 @@ def test_kit_amount_with_kit_fee_limit_is_fingerprint():
     run(ctx, ([blk(10, [approval_tx(10, sp, 10 ** 46, 35 * SUN)])], {10: [info(h(1))]}))
     (a, d), = ev(ctx, "approval_fingerprint")
     assert a == sp and d["kit"] == "tron_1e46_fee35"
-    assert tiers(ctx)[sp]["tier"] == "T1"
+    assert tiers(ctx)[sp]["tier"] == "T2"           # an approval alone: T1 needs an observed pull (policy APPROVAL_ONLY)
 
 
 def test_kit_amount_other_fee_limit_is_t2():

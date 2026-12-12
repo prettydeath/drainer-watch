@@ -18,12 +18,26 @@ every stored subject, not only new finds.
   * T2 otherwise from the remaining labels (rollup's own rules, capped at T2), with two rescues of measured TP classes:
     TRON permission hijacks whose post-change recipient is a collector shared by >= 2 hijacking keys (a crew), and EOA
     approval spenders that pass a victim-harm test (one common collector, priced, non-round full-balance pulls).
+
+Fresh audit D (2026-12-12, 100 subjects not in the 28.11 set: T1 89.7 %, T1+T2 73.3 %) added rules for its FP sources:
+  * an approval alone (approval_fingerprint, oneshot_spender) gives T1 only with an observed third-party pull (else T2);
+    a spender nobody has pulled through yet (zero_nonce_spender / _multi without a pull) is T3 at most.
+  * same party (sameparty.py, cached online facts, fail open): a subject whose every victim is the operator's own
+    wallet (funded / gassed by the subject's side just before the pull, or paid back after it) caps at T3
+    (`self_test_capped`), kit fingerprint or not; TRON crew legs on resource-only permissions, service-labelled keys or
+    recipients, fee money or old payees do not count; emergency_gas from a co-approver of the same spender, NFT
+    operator pulls of the subject's own NFTs and token-spender pulls from contracts count for nothing (note labels
+    `emergency_gas_own`, `nft_own_pull`, `contract_victim_pull`).
+  * deploy_drain whose created contract kept the payment itself apart from a fee leg is a per-intent permit / deposit
+    proxy (`intent_proxy`), not a drain.
+  * a contract that pulls >= BATCH_VICTIMS wallets in one tx in >= BATCH_TXS txs is a scheduled batch sweep: service
+    shape (T3), also with a generic owner-gated kit_pull; a named kit fingerprint still wins.
 """
 import json
 import statistics
 from collections import Counter, defaultdict
 
-from . import codeclass
+from . import codeclass, sameparty
 from .constants import STABLES
 from .detectors import assign_tier
 
@@ -34,6 +48,11 @@ STRONG = {"kit_pull", "kit_signature", "redflag_selectors", "increase_max", "app
           "emergency_gas_kit", "kit_router_swap", "oneshot_multi", "aml_approve_transfer", "foreign_swap_kit"}
 # static kit labels: they need an observed pull (activity) for T1
 STATIC_STRONG = {"kit_signature", "redflag_selectors"}
+# kit labels that come from an approval alone: T1 needs an observed third-party pull as well (audit D: an MS-amount
+# approval inside one operator's own wallet set reached T1 with nothing ever pulled)
+APPROVAL_ONLY = {"approval_fingerprint", "oneshot_spender"}
+# a spender nobody has pulled through yet: never more than a lead (audit D: 9 of 9 UNCLEAR, 0 pulls)
+NO_PULL_WEAK = {"zero_nonce_spender", "zero_nonce_multi"}
 POISON_LABELS = {"spoof_split", "poison_counterfeit", "poison_tiny", "poison_batch", "poison_zero"}
 # measured zero / near-zero precision (TP/FP on the audit): T3-only signals
 WEAK = POISON_LABELS | {
@@ -61,7 +80,14 @@ PULL_EVIDENCE = {"kit_pull", "split_pull", "split_xtx", "multi_victim_pull", "eo
                  "safe_spender_pull", "full_balance_pull", "perm_hijack_drain", "deploy_drain", "router_sweep",
                  "fake_call_contract", "phish_multicall", "nft_operator_pull", "seaport_zero"}
 SPLIT_SHAPE = {"split_xtx", "share_grid"}           # count only on drainer-shaped contracts (never EOAs / services)
-CAP_LABELS = {"legit_code_capped", "service_shape_capped", "weak_only_capped", "shared_code_capped"}
+CAP_LABELS = {"legit_code_capped", "service_shape_capped", "weak_only_capped", "shared_code_capped", "self_test_capped"}
+# evidence judged own activity (sameparty.py / intent proxies): dropped from the tier, a note label says why
+DISCOUNT_NOTES = {"emergency_gas": "emergency_gas_own", "nft_operator_pull": "nft_own_pull",
+                  "token_spender_pull": "contract_victim_pull", "token_spender_multi": "contract_victim_pull",
+                  "deploy_drain": "intent_proxy"}
+BATCH_VICTIMS = 5           # batch sweep: one tx pulling at least this many distinct wallets ...
+BATCH_TXS = 2               # ... in at least this many txs
+INTENT_SHARE = 0.9          # deploy_drain: this share of the pulled amount stayed in the created contract itself
 SHARED_CODE_MIN = 200       # exact code hash at this many addresses (codes table): shared infrastructure code
 SHARED_SELF_SHARE = 0.5     # ... with at least this share of its pull legs kept in the contract itself
 # kit evidence that keeps a shared-code subject out of the shared_code cap (with STRONG)
@@ -148,6 +174,36 @@ class Context:
         self.stats = {}
         self.cc = {}
         self._hash_n = None
+        self.party = sameparty.Judge(conn)
+
+    def batch_sweep(self, k):
+        """A contract pulling >= BATCH_VICTIMS distinct wallets in one tx, in >= BATCH_TXS txs: a scheduled deposit
+        sweep. A kit pulls each victim as soon as its approval lands (before it can be revoked); collecting approved
+        addresses and emptying them in batches is how deposit / custody sweepers work (audit A-D: 4 FP, 0 TP)."""
+        by_tx = defaultdict(set)
+        for tx, v in self.conn.execute("SELECT tx, victim FROM drains WHERE chain=? AND drainer=?", k):
+            by_tx[tx].add(v)                    # grouped here: GROUP BY tx makes SQLite scan the chain's whole tx index
+        return sum(len(vs) >= BATCH_VICTIMS for vs in by_tx.values()) >= BATCH_TXS
+
+    def intent_proxy(self, k):
+        """deploy_drain where the created contract kept the pulled tokens itself (>= INTENT_SHARE per token) and the
+        rest went out as a fee leg: a per-intent deposit / gasless permit proxy paid by the user's own signature, not a
+        drain to the deployer."""
+        legs = self.conn.execute("SELECT recipient, token, amount FROM drains WHERE chain=? AND drainer=?", k).fetchall()
+        if not legs:
+            return False
+        own, tot, fee = defaultdict(float), defaultdict(float), False
+        for rc, tok, amt in legs:
+            try:
+                a = float(amt or 0)
+            except ValueError:
+                continue
+            tot[tok] += a
+            if rc == k[1]:
+                own[tok] += a
+            elif a > 0:
+                fee = True
+        return fee and all(t > 0 and own[tok] >= INTENT_SHARE * t for tok, t in tot.items())
 
     def code_hash_count(self, h):
         """Addresses holding exactly this code hash (one GROUP BY over `codes`, on first use)."""
@@ -197,14 +253,18 @@ class Context:
 
 def perm_crews(ctx, rows):
     """TRON permission-hijack keys whose drains went to a collector shared by >= 2 hijacking keys (not itself a key or
-    a hijacked account): a crew sweeping taken-over accounts. Self-migrations pay their own old recipients instead."""
+    a hijacked account): a crew sweeping taken-over accounts. Self-migrations pay their own old recipients instead.
+    Legs that sameparty.Judge.perm_leg_ok rejects (resource-only permission, service label, fee money, old payee) do
+    not count."""
     keys = {(r["chain"], r["address"]) for r in rows if set(r["labels"]) & {"perm_hijack", "perm_hijack_drain"}}
     by_rec = defaultdict(set)
     victims = set()
     for k in keys:
-        for _, v, rc, _, _ in ctx.legs.get(k, []):
+        legs = ctx.conn.execute("SELECT ts,victim,recipient,amount,token FROM drains WHERE chain=? AND drainer=?", k)
+        for leg in legs:
+            ts, v, rc, amt, tok = tuple(leg)
             victims.add(v)
-            if rc:
+            if rc and (k[0] != "tron" or ctx.party.perm_leg_ok(k[1], (ts, v, rc, amt, tok))):
                 by_rec[(k[0], rc)].add(k[1])
     crew = set()
     for (chain, rc), ctrls in by_rec.items():
@@ -222,7 +282,9 @@ def policy_tier(r, cc, shapes, crew, harm):
     if seed_only:
         strong = strong - {"seed"}
         lb = lb - {"seed"}
-    if strong and (strong - STATIC_STRONG or pulled):
+    if "batch_sweep" in (shapes or ()) and not strong - {"kit_pull"} and "wa_scam" not in lb:
+        return "T3", "service_shape_capped"     # a scheduled batch sweep; a generic owner-gated kit_pull is no kit
+    if strong and (strong - STATIC_STRONG - APPROVAL_ONLY or pulled):
         return "T1", None
     if cc == "legit_code":
         return "T3", "legit_code_capped"
@@ -233,6 +295,8 @@ def policy_tier(r, cc, shapes, crew, harm):
     if cc == "drainer_code" and pulled:
         return "T1", None
     core = lb - WEAK
+    if not pulled:
+        core -= NO_PULL_WEAK
     if cc not in ("drainer_code", "tiny"):
         core -= SPLIT_SHAPE
     if crew:
@@ -246,6 +310,23 @@ def policy_tier(r, cc, shapes, crew, harm):
     if t == "T1":
         t = "T2"                                  # T1 needs own proof (a kit fingerprint or drainer code + a pull)
     return t, ("weak_only_capped" if t == "T3" else None)
+
+
+def discounts(ctx, r, lb):
+    """Evidence of r judged the subject's own activity -> {label: note label}; the label then counts for nothing."""
+    out = {}
+    if r["tier"] not in ("T1", "T2"):
+        return out
+    ch, a = r["chain"], r["address"]
+    if "emergency_gas" in lb and "emergency_gas_kit" not in lb and ctx.party.egas_own(ch, a):
+        out["emergency_gas"] = DISCOUNT_NOTES["emergency_gas"]
+    if "nft_operator_pull" in lb and ctx.party.nft_own(ch, a):
+        out["nft_operator_pull"] = DISCOUNT_NOTES["nft_operator_pull"]
+    if lb & {"token_spender_pull", "token_spender_multi"} and ctx.party.contract_victims(ch, a):
+        out.update({x: DISCOUNT_NOTES[x] for x in lb & {"token_spender_pull", "token_spender_multi"}})
+    if "deploy_drain" in lb and ctx.intent_proxy((ch, a)):
+        out["deploy_drain"] = DISCOUNT_NOTES["deploy_drain"]
+    return out
 
 
 def apply(ctx, rows, final=False):
@@ -263,6 +344,9 @@ def apply(ctx, rows, final=False):
             sh = service_shapes(ctx.stat(k), cc not in ("eoa",))
             if sh:
                 shapes_by_addr[(r["address"], r.get("code_hash"))] |= sh
+        if r["tier"] in ("T1", "T2") and cc != "eoa" and not set(r["labels"]) & STRONG - {"kit_pull"} \
+                and ctx.batch_sweep(k):
+            shapes_by_addr[(r["address"], r.get("code_hash"))].add("batch_sweep")
     for r in rows:
         k = (r["chain"], r["address"])
         lb = set(r["labels"])
@@ -277,13 +361,16 @@ def apply(ctx, rows, final=False):
             continue
         shapes = shapes_by_addr.get((r["address"], r.get("code_hash")), set())
         harm = "eoa_spender_multi" in lb and ("wa_scam" in lb or harm_ok(ctx.stat(k)))
-        t, cap = policy_tier(r, cc, shapes, k in crew, harm)
+        notes = discounts(ctx, r, lb)
+        rr = dict(r, labels=sorted(lb - set(notes))) if notes else r
+        t, cap = policy_tier(rr, cc, shapes, k in crew, harm)
         if t != "T3" and ctx.shared_code(r, cc):
             t, cap = "T3", "shared_code_capped"
+        if t != "T3" and ctx.party.self_test(r):
+            t, cap = "T3", "self_test_capped"
         if RANK[t] > RANK[r["tier"]]:
             r["tier"] = t
-            if cap:
-                r["labels"] = sorted(lb | {cap})
+            r["labels"] = sorted(lb | ({cap} if cap else set()) | set(notes.values()))
     if final:
         poison_deployers(ctx, rows)
 

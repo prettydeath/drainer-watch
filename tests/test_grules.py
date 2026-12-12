@@ -290,7 +290,7 @@ def test_g13_zero_nonce_spender_at_approval():
     ctx, rows = run(rcs[:1], nonces={s: 0})
     assert rows[s]["tier"] == "T3" and rows[s]["labels"] == ["zero_nonce_spender"]
     _, rows = run(rcs, nonces={s: 0})
-    assert rows[s]["tier"] == "T2" and "zero_nonce_multi" in rows[s]["labels"]
+    assert rows[s]["tier"] == "T3" and "zero_nonce_multi" in rows[s]["labels"]   # no pull yet: a lead (audit D)
     _, rows = run(rcs, nonces={s: 7})
     assert s not in rows
     _, rows = run(rcs, codes={s: CODE}, nonces={s: 0})       # contract spender: dapps

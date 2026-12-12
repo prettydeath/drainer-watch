@@ -59,7 +59,7 @@ def test_open_allowance_code_status_and_oneshot_spender():
     assert exposure.refresh(c, {"eth": rpc}, tokens_of=lambda ch: Toks(), prices=Px()) == 1
     assert exposure.refresh(c, {"eth": rpc}, tokens_of=lambda ch: Toks(), prices=Px()) == 0      # cached
     rows = {r["address"]: r for r in rollup.rollup(c, SeedSet(), {})}
-    assert rows[sp]["tier"] == "T1" and "oneshot_spender" in rows[sp]["labels"] and rows[sp]["is_contract"] == 0
+    assert rows[sp]["tier"] == "T2" and "oneshot_spender" in rows[sp]["labels"]    # approval only: no pull and rows[sp]["is_contract"] == 0
     assert rows[sp]["family"] == "ms_oneshot_spender"
     p = build_payload(c)
     (r,) = p["contracts"]

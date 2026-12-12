@@ -152,7 +152,8 @@ def test_d9_approval_fingerprint():
     ctx = make_ctx(FakeRpc(symbols={USDT: ("USDT", 6)}))
     scan.process_chunk(ctx, 100, 100, logs)
     (r,) = rollup.rollup(ctx.conn, SeedSet(), {})
-    assert (r["address"], r["tier"], r["victims"]) == (spender, "T1", 1) and "approval_fingerprint" in r["labels"]
+    assert (r["address"], r["tier"], r["victims"]) == (spender, "T2", 1) and "approval_fingerprint" in r["labels"]
+    assert r["rule_tier"] == "T1"                   # the kit approval alone; T1 needs an observed pull (policy)
     tr, ap = parse_logs([approval_log(tx_hash(3), USDT, V(1), a(0x5E), kit_amount)])
     assert detectors.d9_candidates(ap, lambda x: x == a(0x5E)) == []             # allowlisted spender
 

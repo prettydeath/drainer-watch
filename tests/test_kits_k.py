@@ -429,6 +429,8 @@ def test_k14_cross_chain_rows_and_payload():
         c.execute("INSERT INTO codes VALUES(?,?,?,?,?,?)", (ch, x, "0x1", 200, "sk", "[]"))
     add_evidence(c, "eth", x, "approval_fingerprint", tx_hash(1), 1, TS0, dict(victim=V(1), token=USDT, kit="ms_drainer"))
     add_evidence(c, "bsc", x, "bytecode", tx_hash(2), 1, TS0, dict(redflags=["Claim()"]))
+    c.execute("INSERT INTO drains(chain,tx,log_index,ts,victim,drainer,token,symbol,decimals,amount,usd,recipient) "
+              "VALUES('eth',?,0,?,?,?,?,'USDT',6,'50',50,?)", (tx_hash(9), TS0, V(1), x, USDT, a(0xC0C0)))
     c.commit()
     rows = {(r["chain"], r["address"]): r for r in rollup.rollup(c, SeedSet(), {})}
     assert rows[("eth", x)]["tier"] == "T1" and "cross_chain" in rows[("eth", x)]["labels"]
@@ -446,6 +448,8 @@ def test_k14_enrich_cross_chain_check():
     info = bytecode.analyze(CODE)
     c.execute("INSERT INTO codes VALUES('eth',?,?,?,?,?)", (x, info["code_hash"], info["size"], info["skeleton"], "[]"))
     add_evidence(c, "eth", x, "approval_fingerprint", tx_hash(1), 1, TS0, dict(victim=V(1), token=USDT, kit="ms_drainer"))
+    c.execute("INSERT INTO drains(chain,tx,log_index,ts,victim,drainer,token,symbol,decimals,amount,usd,recipient) "
+              "VALUES('eth',?,0,?,?,?,?,'USDT',6,'50',50,?)", (tx_hash(9), TS0, V(1), x, USDT, a(0xC0C0)))
     c.commit()
     rollup.rollup(c, SeedSet(), {})
     n = enrich.cross_chain_check(c, {"bsc": FakeRpc(codes={x: CODE}), "base": FakeRpc()})
