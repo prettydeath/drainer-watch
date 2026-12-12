@@ -72,6 +72,8 @@ class Ctx:
         self.gen_receivers: dict = {}     # K2: generated bait -> receivers read from storage
         self.kit_router_owners: dict = defaultdict(list)   # N7: owner -> [(ts, tx, spender, amount)] kit-amount router approvals
         self.flagged_spenders: set = set()  # N5: seeds + T1/T2 subjects (refresh_known)
+        self.zn_pairs: set = set()          # D8 self-pull: (spender, victim) of G13 zero-nonce approvals on record
+        self.zn_last_id = 0
 
     # ---- predicates ----
     def is_allowed(self, addr):
@@ -260,6 +262,21 @@ def refresh_known(ctx):
     ctx.strong_wallets -= BURN_ADDRESSES
     ctx.flagged_spenders = set(ctx.seeds.addresses(chain)) | {r["address"] for r in conn.execute(
         "SELECT address FROM contracts WHERE chain=? AND tier IN ('T1','T2')", (chain,))}
+    for r in conn.execute("SELECT id,address,detail FROM evidence WHERE type='zero_nonce_spender' AND chain=? AND id>?",
+                          (chain, ctx.zn_last_id)):      # incremental: only rows added since the last refresh
+        ctx.zn_last_id = max(ctx.zn_last_id, r["id"])
+        try:
+            v = json.loads(r["detail"] or "{}").get("victim")
+        except ValueError:
+            v = None
+        if v:
+            ctx.zn_pairs.add((r["address"], v))
+
+
+def self_pull_ok(ctx, spender, victim):
+    """D8: a pull into the spender itself counts only for a flagged spender (seed / T1 / T2) or one this victim approved
+    while it had never sent a tx (G13 zero_nonce_spender on record)."""
+    return spender in ctx.flagged_spenders or (spender, victim) in ctx.zn_pairs
 
 
 def update_payouts(conn, chain, drainer, recipients, txs_of=None, seen=None):
@@ -469,7 +486,7 @@ def process_chunk(ctx, a, b, logs, txmeta=None):
 
     # D8 (receipts source only: needs tx.from/tx.to of every tx without per-tx lookups)
     if ctx.full_txs:
-        c8 = [c for c in detectors.d8_candidates(tr, ctx.txs, ctx.is_allowed)
+        c8 = [c for c in detectors.d8_candidates(tr, ctx.txs, ctx.is_allowed, lambda sp, v: self_pull_ok(ctx, sp, v))
               if not ctx.tokens.is_spoof(c["token"]) and int(c["frm"], 16) > 0xFFFF]
         sp7702 = [c["spender"] for c in c8 if c["via"] == "7702"]
         if sp7702:     # keep only pulls whose tx.to is an EIP-7702-delegated EOA (cheap: one cached code lookup each)
@@ -505,7 +522,7 @@ def process_chunk(ctx, a, b, logs, txmeta=None):
                 if d["usd"] is not None and d["usd"] < MIN_USD:
                     continue
                 if add_evidence_pending(ctx, "eoa_spender_pull", c["spender"], c["tx"], c["block"],
-                                        dict(victim=c["frm"], recipient=c["to"], token=c["token"], via=c["via"])):
+                                        dict(victim=c["frm"], recipient=c["to"], token=c["token"], via=c["via"]))                         and c["to"] != c["spender"]:      # a self-pull has no separate collector wallet
                     add_payout(ctx.conn, chain, c["spender"], c["to"], "collector", c["tx"], ctx.payout_seen)
                 ctx.pdr.append(d)
                 ctx.stats["d8_confirmed"] += 1
@@ -1362,23 +1379,47 @@ def plan_range(conn, chain, head, max_blocks, now=None):
     return start, min(tip, start + max_blocks - 1)
 
 
+def _single_blocks(rpc, blocks, deadline, source, failed):
+    """(from, to, logs, txmeta) of each listed block, one block per chunk, until `deadline`. A block the node did not
+    serve (the iterators then yield it empty and count an RPC error) is added to `failed`."""
+    for n in blocks:
+        if time.monotonic() >= deadline:
+            return
+        e0, l0 = rpc.errors, rpc.limit_hits
+        if source == "receipts":
+            got = list(rpc.iter_receipts(n, n, deadline, size=1))
+        else:            # a single-block getLogs refused by the node counts as a limit hit and comes back empty
+            got = [(x, y, lg, None) for x, y, lg in rpc.iter_logs(n, n, deadline, 1)]
+        if rpc.errors > e0 or (source != "receipts" and rpc.limit_hits > l0) or not got:
+            failed.add(n)
+        yield from got
+
+
 def scan_chain(conn, chain, seeds, labels, prices, max_blocks=None, deadline=None, rpc=None, start=None, end=None,
-               persist_cursor=True, source=None, code_cache=None, family_index=None):
+               persist_cursor=True, source=None, code_cache=None, family_index=None, blocks=None):
     """Scan from the stored cursor (or [start, end] for backtest). Returns a stats dict.
     source: 'logs' (eth_getLogs) or 'receipts' (eth_getBlockReceipts); default env DRAINERWATCH_SOURCE, else the
-    per-chain default CHAINS[chain]['source'] (receipts on ETH/Base, logs on BSC)."""
+    per-chain default CHAINS[chain]['source'] (receipts on ETH/Base, logs on BSC).
+    blocks: scan only these single blocks (rescan.py: blocks where a known spender was active); never moves the cursor.
+    The stats then carry `scanned`, the blocks actually processed before the deadline."""
     cfg = CHAINS[chain]
     rpc = rpc or Rpc(chain)
     deadline = deadline or (time.monotonic() + 600)
     source = (source or env("DRAINERWATCH_SOURCE", "") or cfg.get("source", "logs")).lower()
     ctx = Ctx(conn, chain, rpc, seeds, labels, prices, deadline, code_cache=code_cache, family_index=family_index)
     head = rpc.block_number()
+    if blocks is not None:
+        blocks = sorted(set(int(b) for b in blocks))
+        persist_cursor = False
+        start, end = (blocks[0], blocks[-1]) if blocks else (1, 0)
     if start is None:
         start, end = plan_range(conn, chain, head, max_blocks or cfg["max_blocks"])
     if persist_cursor:                  # a backfill / backtest range never moves head, cursor or scan_at
         meta_set(conn, f"head:{chain}", head)
     st = ctx.stats
     st["head"], st["start"] = head, start
+    if blocks is not None:
+        st["scanned"] = []
     done = start - 1
     if end >= start:
         load_state(ctx)
@@ -1387,10 +1428,14 @@ def scan_chain(conn, chain, seeds, labels, prices, max_blocks=None, deadline=Non
         except Exception as e:  # noqa: BLE001
             log.warning("%s: seed code fetch failed: %s", chain, e)
         size = int(meta_get(conn, f"chunk:{chain}", cfg["chunk"]) or cfg["chunk"])
-        if source == "receipts":
+        failed = set()
+        if blocks is not None:
+            chunks = _single_blocks(rpc, blocks, deadline, source, failed)
+        elif source == "receipts":
             chunks = rpc.iter_receipts(start, end, deadline, size=min(size, cfg.get("receipts_chunk", 10)))
         else:
             chunks = ((x, y, lg, None) for x, y, lg in rpc.iter_logs(start, end, deadline, size))
+        scanned = []
         for a, b, logs, txmeta in prefetch(chunks):
             process_chunk(ctx, a, b, logs, txmeta=txmeta)
             if chain == "eth":
@@ -1399,11 +1444,14 @@ def scan_chain(conn, chain, seeds, labels, prices, max_blocks=None, deadline=Non
                 except Exception as e:  # noqa: BLE001
                     log.warning("eth block pass %s-%s failed: %s", a, b, e)
             done = b
+            scanned += range(a, b + 1)
             if persist_cursor:
                 meta_set(conn, f"cursor:{chain}", done)
                 meta_set(conn, f"scan_at:{chain}", now_ts())
                 conn.commit()
-        if source != "receipts":
+        if blocks is not None:
+            st["scanned"] = [b for b in scanned if b not in failed]
+        elif source != "receipts":
             meta_set(conn, f"chunk:{chain}", max(1, rpc.last_size or size))
     elif persist_cursor:
         meta_set(conn, f"scan_at:{chain}", now_ts())

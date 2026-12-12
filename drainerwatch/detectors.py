@@ -151,11 +151,15 @@ def d4_candidates(transfers, payout_wallets, is_allowed):
 
 
 # ---------- D8 eoa_spender_pull ----------
-def d8_candidates(transfers, txs, is_allowed):
+def d8_candidates(transfers, txs, is_allowed, self_ok=None):
     """Needs from/to of every tx (receipts source). A pull executed by an EOA directly on the token (transferFrom) or on
     Permit2 (signature transfer): Transfer.from (victim) != tx.from, recipient != tx.from, neither spender nor recipient
     carries a legitimate label. This is the dominant ETH drain shape in the 2025-26 incident set (victim approved /
-    signed for an EOA, the operator pulls later)."""
+    signed for an EOA, the operator pulls later).
+    A pull INTO the spender itself is normally a custodial sweep (hot wallet pulls a deposit address) and is skipped;
+    self_ok(spender, victim) -> True keeps it for an already flagged spender (seed / T1 / T2) or one the victim approved
+    while it had never sent a tx (G13). Missed live 2026-12: a zero-nonce T2 spender pulled 7 times into itself, then
+    forwarded the tokens in a second tx."""
     out = []
     for t in transfers:
         tx = txs.get(t["tx"])
@@ -172,7 +176,9 @@ def d8_candidates(transfers, txs, is_allowed):
             continue
         else:   # tx.to may be the operator's own EIP-7702-delegated EOA batching the pulls; d8_confirm checks its code
             via, spender = "7702", to   # and d8_7702_spender_ok that tx.to (not a protocol it called) pulled
-        if t["to"] in (spender, t["frm"]) or is_allowed(spender) or is_allowed(t["to"]) or is_allowed(t["frm"]):
+        if t["to"] == t["frm"] or is_allowed(spender) or is_allowed(t["to"]) or is_allowed(t["frm"]):
+            continue
+        if t["to"] == spender and not (self_ok and self_ok(spender, t["frm"])):
             continue
         out.append(dict(t, spender=spender, via=via))
     return out
