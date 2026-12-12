@@ -623,14 +623,20 @@ def poison_t8(ctx, tr):
 
 # ---------- driver ----------
 def scan_tron(conn, seeds, labels, prices, max_blocks=None, deadline=None, rpc=None, start=None, end=None,
-              persist_cursor=True, chunk=None):
+              persist_cursor=True, chunk=None, blocks=None):
+    """blocks: scan only these single blocks (rescan.py), never moving the cursor; stats `scanned` = blocks processed."""
     cfg = CHAINS[CHAIN]
     rpc = rpc or TronRpc()
     deadline = deadline or (time.monotonic() + 600)
     ctx = TronCtx(conn, rpc, seeds, labels, prices, deadline)
     head = rpc.block_number()
     keyless = bool(getattr(rpc, "keyless", False))
-    meta_set(conn, f"keyless:{CHAIN}", int(keyless))
+    only = sorted(set(int(b) for b in blocks)) if blocks is not None else None
+    if only is not None:
+        persist_cursor = False
+        start, end = (only[0], only[-1]) if only else (1, 0)
+    else:
+        meta_set(conn, f"keyless:{CHAIN}", int(keyless))
     if start is None:
         mb = max_blocks or cfg["max_blocks"]
         if keyless:
@@ -642,6 +648,8 @@ def scan_tron(conn, seeds, labels, prices, max_blocks=None, deadline=None, rpc=N
         meta_set(conn, f"cursor:{CHAIN}", start - 1)     # the chain is listed (with its lag) even if nothing was fetched
     st = ctx.stats
     st["head"], st["start"] = head, start
+    if only is not None:
+        st["scanned"] = []
     done = start - 1
     t0 = time.monotonic()
     if end >= start:
@@ -652,9 +660,15 @@ def scan_tron(conn, seeds, labels, prices, max_blocks=None, deadline=None, rpc=N
         except Exception as e:  # noqa: BLE001
             log.warning("tron: seed code fetch failed: %s", e)
         size = chunk or cfg["chunk"]
+        todo = list(only) if only is not None else None
         a = start
         while a <= end and time.monotonic() < deadline:
-            hi = min(end, a + size - 1)
+            if todo is not None:                  # single blocks: one listed block per chunk
+                if not todo:
+                    break
+                a = hi = todo.pop(0)
+            else:
+                hi = min(end, a + size - 1)
             tf = time.monotonic()
             try:
                 blocks = rpc.blocks(a, hi)
@@ -680,6 +694,8 @@ def scan_tron(conn, seeds, labels, prices, max_blocks=None, deadline=None, rpc=N
                      "account lookups %d", a, hi, t1 - tf, time.monotonic() - t1, st["txs"], st["pull_legs"],
                      st["contract_lookups"], st["account_lookups"])
             done = hi
+            if only is not None:
+                st["scanned"] += list(range(a, hi + 1))
             if persist_cursor:
                 meta_set(conn, f"cursor:{CHAIN}", done)
                 meta_set(conn, f"scan_at:{CHAIN}", now_ts())

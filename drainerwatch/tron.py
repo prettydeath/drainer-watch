@@ -175,6 +175,42 @@ class TronRpc:
             self.errors += 1
         raise HttpError(f"tron {path}: retries exhausted ({last})")
 
+    def account_txs(self, addr, min_ts_ms, limit=200, retries=3):
+        """TronGrid /v1/accounts/<addr>/transactions (txs the address signed or that call / pay it), oldest first from
+        `min_ts_ms`, at most `limit` (TronGrid caps a page at 200). None when the endpoint is not TronGrid with a key
+        (publicnode has no /v1 API) or after the retries; [] for no txs."""
+        if not self.trongrid or not len(self.pool):
+            return None
+        last = None
+        for attempt in range(retries):
+            key = self.pool.next()
+            with self._lock:
+                self.calls += 1
+            try:
+                r = self._session.get(f"{self.url}/v1/accounts/{addr}/transactions", headers={KEY_HEADER: key} if key else {},
+                                      params={"limit": min(200, limit), "min_timestamp": int(min_ts_ms),
+                                              "order_by": "block_timestamp,asc", "only_confirmed": "true"}, timeout=40)
+                if r.status_code in (401, 403, 429):
+                    with self._lock:
+                        self.limit_hits += 1
+                    if key:
+                        self.pool.mark_bad(key, 6)
+                    last = f"HTTP {r.status_code}"
+                elif r.status_code >= 400:
+                    last = f"HTTP {r.status_code}"
+                else:
+                    self.bytes += len(r.content)
+                    j = r.json()
+                    if j.get("success") is False:
+                        last = redact(str(j.get("error"))[:120])
+                    else:
+                        return j.get("data") or []
+            except (requests.RequestException, ValueError) as e:
+                last = redact(repr(e))
+            time.sleep(min(2 ** attempt, 8))
+        log.info("tron: account txs of %s unavailable (%s)", addr, last)
+        return None
+
     # ---- chain head / blocks ----
     def block_number(self):
         b = self.post("/wallet/getnowblock", {})
