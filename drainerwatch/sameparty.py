@@ -5,20 +5,22 @@ the "victim" and the "drainer" are the same party. The policy (policy.py) reads 
 `party_cache`, filled by a bounded online lookup (`lookup`, run once per finish), and never calls an API itself. A
 fact that is not cached is unknown, and unknown never changes a tier (fail open).
 
-* Operator self-test / wash loop (`self_test_capped`): a pulled wallet (or, with no pull, the approving wallet) is not
-  an outside victim when, in its own transfer history, it received tokens from the subject's side up to FUND_WINDOW
-  before its first pull, gas (native coin or delegated energy) from that side up to GAS_WINDOW before it, or anything
-  from the subject's side within RETURN_WINDOW after it (the pulled money went back). The subject's side = the subject,
+* Operator self-test / wash loop (`self_test_capped`): the pulled wallet is the operator's own. Either the side
+  created it (its first-ever transfer is native coin / energy straight from the side, before any token reached it)
+  at most CREATED_WINDOW before the pull, or no outside money was lost: the side (or a wallet the side paid tokens)
+  put in, up to FUND_WINDOW before the first pull or within RETURN_WINDOW after it, at least SAME_SHARE of what was
+  pulled, per token. With no pull (approval or gas evidence only), the approving wallet held only the side's tokens:
+  emergency-gas kits create and gas new wallets for real victims. The subject's side = the subject,
   its deployer(s) and the deployer's funder, the callers / signers of its pulls, its drain recipients and payout
-  wallets, plus every wallet those addresses paid (from their own histories). Service-labelled addresses are never
-  part of it. A subject all of whose looked-up victims are such is capped at T3, kit fingerprint or not; a listed seed
-  or an independent scam attribution (wa_scam) is not. Gas alone does not count for subjects whose kit is known to gas
-  its victims (emergency_gas*, prefund_*, dust_approve_kit).
+  wallets; service-labelled addresses are never part of it. A subject all of whose looked-up victims are such is capped
+  at T3, kit fingerprint or not; a listed seed, an independent scam attribution (wa_scam) or a public kit contract
+  (kit_public / kit_confirmed, shared by many affiliates) is not. Gas the side sends to a wallet that already existed is
+  no sign: kits and hijack crews gas real victims too (measured on the old audit set).
 * TRON permission hijack crews (policy.perm_crews): a drain leg does not count towards a crew when the permission
   handed to the key allows only resource operations (Delegate / UnDelegate: energy rental), when the key or the
-  recipient carries a service label, when the drained TRX is no more than the fee money paid into the account just
-  before the permission change (key rotation paid by the operator itself), or when the account had already been paying
-  that recipient before the change.
+  recipient carries a service label, when the drained TRX is no more than a fee-sized top-up (<= PERM_FEE_MAX_TRX)
+  paid into the account just before the permission change (key rotation paid by the operator itself), or when the
+  account had already been paying that recipient before the change.
 * Emergency gas from a co-approver (`emergency_gas_own`): the gas sender itself approved (or was pulled by) the same
   spender: a victim moving gas to its own second wallet, not the operator.
 * NFT operator pull of own assets (`nft_own_pull`): the subject sent the approval tx itself (e.g. deployed the
@@ -39,10 +41,12 @@ log = logging.getLogger(__name__)
 SCHEMA = ("CREATE TABLE IF NOT EXISTS party_cache(kind TEXT NOT NULL, chain TEXT NOT NULL, key TEXT NOT NULL, "
           "value TEXT, checked_at INTEGER, PRIMARY KEY(kind, chain, key))")
 
-GAS_WINDOW = 86400                  # gas / energy from the subject's side counts this long before the first pull
-FUND_WINDOW = 7 * 86400             # token funding from the subject's side
+FUND_WINDOW = 7 * 86400             # token funding from the subject's side counts this long before the first pull
+SAME_SHARE = 0.9                    # ... when it covers this share of what was pulled (or this share came back)
+CREATED_WINDOW = 86400              # a wallet the side created (first-ever transfer) and pulled within this long
 RETURN_WINDOW = 7 * 86400           # anything from the subject's side after the pull (the money went back)
-PERM_FEE_WINDOW = 86400             # fee money paid into a TRON account this long before its permission change
+PERM_FEE_WINDOW = 86400             # fee money paid into a TRON account this long before its permission change ...
+PERM_FEE_MAX_TRX = 200              # ... sized to the fee (AccountPermissionUpdate costs 100 TRX), not a deposit
 # online lookup scope: only small cases are worth the calls (a wash loop moves little money between few wallets)
 SUBJECT_MAX_VICTIMS = 5
 SUBJECT_MAX_USD = 5000
@@ -52,10 +56,8 @@ CALLS_MAX = 150                     # per source (TronGrid / Etherscan / RPC) an
 TIME_BOX = 60                       # seconds per run
 RECHECK_SEC = 7 * 86400
 NFT_MINT_LOOKBACK = 50_000          # blocks before the approval searched for the mint of a pulled NFT
-# a kit that gasses its victims itself: gas from the operator is no sign of a self-test there
-GAS_KIT_LABELS = {"emergency_gas_kit", "emergency_gas", "prefund_approve", "prefund_approve_multi", "prefund_hub",
-                  "prefund_multi", "dust_approve_kit"}
-SELF_TEST_KEEP = {"seed", "wa_scam"}            # external attribution: never capped here
+# external attribution / public kit contracts shared by many affiliates: never capped here
+SELF_TEST_KEEP = {"seed", "wa_scam", "kit_public", "kit_confirmed"}
 # TRON contract types (protocol ContractType ids) that only manage resources
 TRON_RESOURCE_OPS = {54, 55, 56, 57, 58, 59}    # Freeze/UnfreezeV2, WithdrawExpireUnfreeze, (Un)DelegateResource, Cancel
 PULL_DETAIL_ROLES = ("caller", "signer", "deployer", "collector")
@@ -105,8 +107,9 @@ def _victims(d):
     return [x for x in [v] + vs if x]
 
 
-def subject_facts(conn, chain, subject):
-    """-> (side addresses from the DB, {victim: first pull ts}, {victim: first evidence ts})."""
+def subject_facts(conn, chain, subject, amounts=None):
+    """-> (side addresses from the DB, {victim: first pull ts}, {victim: first evidence ts}); amounts (a dict, if
+    given) gets {victim: {token: amount pulled}}."""
     side = {subject}
     pulls, seen = {}, {}
     for r in conn.execute("SELECT ts,detail FROM evidence WHERE chain=? AND address=?", (chain, subject)):
@@ -117,9 +120,16 @@ def subject_facts(conn, chain, subject):
         for v in _victims(d):
             if r[0]:
                 seen[v] = min(seen.get(v, r[0]), r[0])
-    for r in conn.execute("SELECT ts,victim,recipient FROM drains WHERE chain=? AND drainer=?", (chain, subject)):
+    for r in conn.execute("SELECT ts,victim,recipient,token,amount FROM drains WHERE chain=? AND drainer=?",
+                          (chain, subject)):
         if r[1] and r[0]:
             pulls[r[1]] = min(pulls.get(r[1], r[0]), r[0])
+            if amounts is not None:
+                try:
+                    a = amounts.setdefault(r[1], defaultdict(float))
+                    a[r[3]] += float(r[4] or 0)
+                except (TypeError, ValueError):
+                    pass
         if r[2]:
             side.add(r[2])
     for r in conn.execute("SELECT wallet FROM payouts WHERE chain=? AND drainer=?", (chain, subject)):
@@ -143,22 +153,41 @@ def subject_facts(conn, chain, subject):
     return side, pulls, seen
 
 
-def victim_inside(h, v, t0, side, paid, gas_counts=True):
-    """h: the victim's transfers (ts, frm, to, kind, token, amount). True if it was funded / gassed by the subject's side
-    shortly before its first pull t0, or got anything back from the side after it."""
+def created_by(h, v, side):
+    """True when the side created the wallet: its looked-up history is complete (< HIST_ROWS rows) and its first-ever
+    transfer is native coin / delegated energy straight from the side, before any token reached it."""
+    if not h or len(h) >= HIST_ROWS:
+        return False
+    born = min((x[0] for x in h if x[0]), default=None)
+    first = [x for x in h if x[0] == born]           # same block: activation, energy rental and so on
+    return bool(first) and not any(x[3] == "token" and x[2] == v for x in first) and         any(x[2] == v and x[1] in side and x[3] in ("native", "delegate") for x in first)
+
+
+def victim_inside(h, v, t0, pulled, side, paid):
+    """h: the victim's transfers (ts, frm, to, kind, token, amount); t0: its first pull (or approval); pulled:
+    {token: amount pulled}. True when the wallet is the operator's own: the side created it at most CREATED_WINDOW
+    before the pull, or no outside money was lost - the side (or a wallet the side paid tokens) put in, up to
+    FUND_WINDOW before the first pull or within RETURN_WINDOW after it, at least SAME_SHARE of what was pulled, per
+    token. With no pull (approval / gas evidence only): the wallet held only the side's tokens."""
+    if pulled and created_by(h, v, side):         # only for pulls: gas to new wallets is what emergency-gas kits do
+        born = min(x[0] for x in h if x[0])
+        if 0 <= t0 - born <= CREATED_WINDOW:
+            return True
+    put, outside = defaultdict(float), 0.0
     for ts, frm, to, kind, tok, amt in h:
-        if to != v or not frm or frm == v or not ts:
+        if to != v or kind != "token" or not frm or frm == v or not ts:
             continue
         if ts <= t0:
-            if frm not in side and frm not in paid:
-                continue
-            if kind == "token" and t0 - ts <= FUND_WINDOW:
-                return True
-            if kind in ("native", "delegate") and gas_counts and t0 - ts <= GAS_WINDOW:
-                return True
+            if frm in side or frm in paid:
+                if t0 - ts <= FUND_WINDOW:
+                    put[tok] += amt or 0
+            else:
+                outside += amt or 0
         elif frm in side and ts - t0 <= RETURN_WINDOW:
-            return True
-    return False
+            put[tok] += amt or 0
+    if not pulled:
+        return bool(put) and outside == 0
+    return all(a > 0 and put[t] >= SAME_SHARE * a for t, a in pulled.items())
 
 
 class Judge:
@@ -188,18 +217,19 @@ class Judge:
         chain, subject = r["chain"], r["address"]
         if lb & SELF_TEST_KEEP or chain not in self.chains:
             return False
-        side, pulls, seen = subject_facts(self.conn, chain, subject)
+        amounts = {}
+        side, pulls, seen = subject_facts(self.conn, chain, subject, amounts)
         vs = pulls or seen
         if not vs or len(vs) > SUBJECT_MAX_VICTIMS or any((chain, v) not in self.data.hist for v in vs):
             return False
         side = {a for a in side if a not in BURN_ADDRESSES and not self.service(chain, a)}
-        paid = set()                                  # wallets the side paid (from the side's own histories)
+        paid = set()                                  # wallets the side paid tokens (from the side's own histories)
         for a in side:
             for ts, frm, to, kind, tok, amt in self.data.hist.get((chain, a), ()):
-                if frm == a and to and to not in side and not self.service(chain, to):
+                if frm == a and kind == "token" and to and to not in side and not self.service(chain, to):
                     paid.add(to)
-        gas = not lb & GAS_KIT_LABELS
-        return all(victim_inside(self.data.hist[(chain, v)], v, t0, side - {v}, paid - {v}, gas) for v, t0 in vs.items())
+        return all(victim_inside(self.data.hist[(chain, v)], v, t0, amounts.get(v) if pulls else None,
+                                 side - {v}, paid - {v}) for v, t0 in vs.items())
 
     def egas_own(self, chain, subject):
         """True when every non-kit emergency_gas hit of the gas sender `subject` names a spender that the sender
@@ -274,7 +304,7 @@ class Judge:
             return False                               # the account already paid this recipient before the change
         if tok in (None, "", "TRX") or tok in BURN_ADDRESSES:
             fee = max((a for t, frm, to, kind, _, a in h if to == v and kind == "native" and frm != v
-                       and 0 <= t_change - t <= PERM_FEE_WINDOW), default=0)
+                       and 0 <= t_change - t <= PERM_FEE_WINDOW and a <= PERM_FEE_MAX_TRX), default=0)
             try:
                 if fee and float(amt or 0) <= fee:
                     return False                       # the "drain" is the fee money put in for the change

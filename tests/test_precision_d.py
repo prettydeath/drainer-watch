@@ -37,34 +37,43 @@ def _tron_kit(c, kit, creator, victim, collector):
     _drain(c, tx_hash(2), victim, kit, collector, chain="tron", token=TUSDT, amount="1.7", usd=1.7)
 
 
-def test_self_test_caps_kit_whose_only_victim_the_creator_gassed():
+def test_self_test_caps_kit_that_only_pulled_the_operators_own_money():
     ctx = make_ctx(chain="tron")
     c = ctx.conn
     kit, creator, victim, collector = T("K"), T("C"), T("V"), T("L")
     _tron_kit(c, kit, creator, victim, collector)
     assert _rows(c)[kit]["tier"] == "T1"                         # nothing looked up: fail open
-    _cache(c, "hist", "tron", victim, [(TS - 4000, T("X"), victim, "token", TUSDT, 1.7)])
-    assert _rows(c)[kit]["tier"] == "T1"                         # tokens from an outside wallet: a real victim
+    _cache(c, "hist", "tron", victim, [(TS - 86400 * 5, T("Y"), victim, "native", None, 5.0),
+                                       (TS - 600, creator, victim, "native", None, 30.0),
+                                       (TS - 300, T("X"), victim, "token", TUSDT, 1.7)])
+    assert _rows(c)[kit]["tier"] == "T1"                         # gas from the operator, tokens from outside: real
     _cache(c, "hist", "tron", victim, [(TS - 600, creator, victim, "native", None, 1.0),
                                        (TS - 300, T("X"), victim, "token", TUSDT, 1.7)])
+    assert _rows(c)[kit]["tier"] == "T3"                         # ... unless the operator created the wallet
+    _cache(c, "hist", "tron", victim, [(TS - 900, T("X"), victim, "token", TUSDT, 1.7),
+                                       (TS - 600, creator, victim, "native", None, 1.0)])
+    assert _rows(c)[kit]["tier"] == "T1"                         # tokens first, gas later: an existing wallet
+    _cache(c, "hist", "tron", victim, [(TS - 3600, creator, victim, "token", TUSDT, 1.72)])
     r = _rows(c)[kit]
     assert r["tier"] == "T3" and "self_test_capped" in r["labels"] and r["rule_tier"] == "T1"
 
 
-def test_self_test_second_hop_and_gas_window():
+def test_self_test_second_hop_and_amounts():
     ctx = make_ctx(chain="tron")
     c = ctx.conn
     kit, creator, victim, collector, hop = T("K"), T("C"), T("V"), T("L"), T("H")
     _tron_kit(c, kit, creator, victim, collector)
-    _cache(c, "hist", "tron", victim, [(TS - 3 * 86400, creator, victim, "native", None, 1.0)])
-    assert _rows(c)[kit]["tier"] == "T1"                         # gas long before the pull: no
-    _cache(c, "hist", "tron", victim, [(TS - 86400 * 2, hop, victim, "token", TUSDT, 9.6)])
+    _cache(c, "hist", "tron", victim, [(TS - 86400 * 2, hop, victim, "token", TUSDT, 1.7)])
     assert _rows(c)[kit]["tier"] == "T1"                         # hop not known as paid by the side yet
+    _cache(c, "hist", "tron", collector, [(TS - 86400 * 3, collector, hop, "native", None, 29.1)])
+    assert _rows(c)[kit]["tier"] == "T1"                         # the side only gassed the hop: no
     _cache(c, "hist", "tron", collector, [(TS - 86400 * 3, collector, hop, "token", TUSDT, 29.1)])
     assert _rows(c)[kit]["tier"] == "T3"                         # the collector paid the hop, the hop paid the victim
+    _cache(c, "hist", "tron", victim, [(TS - 86400 * 9, hop, victim, "token", TUSDT, 1.7)])
+    assert _rows(c)[kit]["tier"] == "T1"                         # funded long before the pull: no
 
 
-def test_self_test_returned_funds_and_keeps():
+def test_self_test_returned_funds_and_pure_function():
     ctx = make_ctx()
     c = ctx.conn
     x, owner, victim = a(0xC011), a(0x0A), a(0x51)
@@ -73,16 +82,22 @@ def test_self_test_returned_funds_and_keeps():
         add_evidence(c, "eth", x, "owner_collect", tx_hash(10 + i), 1, TS + i, dict(victim=victim, caller=owner,
                                                                                collector=owner))
         _drain(c, tx_hash(10 + i), victim, x, owner, ts=TS + i * 600, amount=f"20.{37 + i}")
-    rows = _rows(c)
-    before = rows[x]["tier"]
-    assert before in ("T1", "T2")
-    _cache(c, "hist", "eth", victim, [(TS + 300, owner, victim, "token", USDT, 20.0)])   # pulled money sent back
+    assert _rows(c)[x]["tier"] in ("T1", "T2")
+    _cache(c, "hist", "eth", victim, [(TS + 300, owner, victim, "token", USDT, 30.0)])
+    assert _rows(c)[x]["tier"] in ("T1", "T2")                   # only half came back: a loss
+    _cache(c, "hist", "eth", victim, [(TS + 300, owner, victim, "token", USDT, 61.2)])   # the pulled money went back
     assert _rows(c)[x]["tier"] == "T3"
-    assert not sameparty.victim_inside([(TS + 9 * 86400, owner, victim, "token", USDT, 20.0)], victim, TS, {owner}, set())
-    # gas from the side does not count for kits that gas their victims themselves
-    h = [(TS - 60, owner, victim, "native", None, 0.01)]
-    assert sameparty.victim_inside(h, victim, TS, {owner}, set())
-    assert not sameparty.victim_inside(h, victim, TS, {owner}, set(), gas_counts=False)
+    late = [(TS + 9 * 86400, owner, victim, "token", USDT, 20.0)]
+    assert not sameparty.victim_inside(late, victim, TS, {USDT: 20.0}, {owner}, set())
+    own = [(TS - 60, owner, victim, "token", USDT, 5.0)]
+    assert sameparty.victim_inside(own, victim, TS, None, {owner}, set())      # approval only, only the side's money
+    born = [(TS - 60, owner, victim, "native", None, 0.01)]
+    assert sameparty.victim_inside(born, victim, TS, {USDT: 5.0}, {owner}, set())   # pulled from a wallet it created
+    assert not sameparty.victim_inside(born, victim, TS, None, {owner}, set())      # gassing new wallets: no
+    rent = born + [(TS - 60, a(0x77), victim, "delegate", None, 0)]                 # energy rental in the same block
+    assert sameparty.victim_inside(rent, victim, TS, {USDT: 5.0}, {owner}, set())
+    assert not sameparty.victim_inside(own + [(TS - 30, a(0x99), victim, "token", USDT, 1.0)], victim, TS, None,
+                                       {owner}, set())
 
 
 def test_self_test_never_caps_seeds_or_service_side():
@@ -92,7 +107,7 @@ def test_self_test_never_caps_seeds_or_service_side():
     _tron_kit(c, kit, creator, victim, collector)
     c.execute("INSERT INTO labels(chain,address,entity,label,category) VALUES('tron',?,'Exchange','hot','exchange')",
               (creator,))
-    _cache(c, "hist", "tron", victim, [(TS - 600, creator, victim, "native", None, 1.0)])
+    _cache(c, "hist", "tron", victim, [(TS - 600, creator, victim, "token", TUSDT, 1.7)])
     assert _rows(c)[kit]["tier"] == "T1"                         # an exchange is never the operator's side
 
 
@@ -128,6 +143,8 @@ def test_perm_crew_fee_money_and_service_label():
     trx = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
     _crew(c, [(k1, v1, col, trx, "5.09"), (k2, v2, col, TUSDT, "700")])
     assert _rows(c)[k1]["tier"] == "T2"
+    _cache(c, "hist", "tron", v1, [(TS - 600, T("F"), v1, "native", None, 560.0)])   # a deposit, not a fee
+    assert _rows(c)[k2]["tier"] == "T2"
     _cache(c, "hist", "tron", v1, [(TS - 600, T("F"), v1, "native", None, 106.0)])   # fee money paid in
     assert _rows(c)[k2]["tier"] == "T3"
     c.execute("DELETE FROM party_cache")
@@ -268,4 +285,4 @@ def test_lookup_stores_history_and_allowances_and_fails_open():
     assert ("tron", creator) not in d.hist                    # the fake answered nothing for it: nothing stored
     assert d.allow[("eth", f"{x}|{s}")] is True
     rows = _rows(c)
-    assert rows[kit]["tier"] == "T3" and rows[x]["tier"] == "T3"
+    assert rows[kit]["tier"] == "T3" and rows[x]["tier"] == "T3"     # the creator activated the only victim

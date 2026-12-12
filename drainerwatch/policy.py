@@ -23,8 +23,8 @@ Fresh audit D (2026-12-12, 100 subjects not in the 28.11 set: T1 89.7 %, T1+T2 7
   * an approval alone (approval_fingerprint, oneshot_spender) gives T1 only with an observed third-party pull (else T2);
     a spender nobody has pulled through yet (zero_nonce_spender / _multi without a pull) is T3 at most.
   * same party (sameparty.py, cached online facts, fail open): a subject whose every victim is the operator's own
-    wallet (funded / gassed by the subject's side just before the pull, or paid back after it) caps at T3
-    (`self_test_capped`), kit fingerprint or not; TRON crew legs on resource-only permissions, service-labelled keys or
+    wallet (created by the subject's side just before the pull, or no outside money lost: the side put in or paid back
+    what was pulled) caps at T3 (`self_test_capped`), kit fingerprint or not; TRON crew legs on resource-only permissions, service-labelled keys or
     recipients, fee money or old payees do not count; emergency_gas from a co-approver of the same spender, NFT
     operator pulls of the subject's own NFTs and token-spender pulls from contracts count for nothing (note labels
     `emergency_gas_own`, `nft_own_pull`, `contract_victim_pull`).
