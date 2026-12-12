@@ -47,8 +47,9 @@ def summarize(conn, stats):
     return "\n".join(lines)
 
 
-def scan_chains(conn, chains, max_blocks, budget_sec, source=None, t0=None, share=0.85, backfill=False):
-    """Scan `chains` one after another inside `share` of the budget; backfill=True spends what is left of a chain's slice
+def scan_chains(conn, chains, max_blocks, budget_sec, source=None, t0=None, share=0.85, backfill=False, rescan=False):
+    """Scan `chains` one after another inside `share` of the budget; rescan=True then re-scans the blocks of known T1/T2
+    spenders' recent activity (rescan.py, its own small time box); backfill=True spends what is left of a chain's slice
     on its pending gaps (gaps.py). Returns (stats, rpcs, seeds, labels, prices)."""
     t0 = t0 or time.monotonic()
     sd = seedmod.refresh(conn)
@@ -72,6 +73,9 @@ def scan_chains(conn, chains, max_blocks, budget_sec, source=None, t0=None, shar
                 rpc = rpcs[ch] = Rpc(ch)
                 stats[ch] = scan.scan_chain(conn, ch, sd, labels, prices, max_blocks=max_blocks, deadline=deadline, rpc=rpc,
                                             source=source)
+            if rescan:
+                from . import rescan as rescan_mod
+                rescan_mod.run_chain(conn, ch, stats[ch], rpc, sd, labels, prices, deadline, max_blocks)
             if backfill:
                 try:
                     gaps.run_backfill(conn, ch, stats[ch], time.monotonic() - ts, rpc, sd, labels, prices, deadline, max_blocks)
@@ -226,7 +230,7 @@ def cmd_scan(a):
     log.info("%s: retention took %.1f s", chain, time.monotonic() - t1)
     t0 = time.monotonic()
     stats, rpcs, sd, labels, prices = scan_chains(conn, [chain], a.max_blocks, a.budget_sec, source=a.source, t0=t0,
-                                                  share=1.0, backfill=True)
+                                                  share=1.0, backfill=True, rescan=True)
     rollup.rollup(conn, sd, labels)
     st = stats[chain]
     if not isinstance(st, Exception):

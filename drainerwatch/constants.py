@@ -848,3 +848,18 @@ URLSCAN_SUBMIT_POLLS_PER_RUN = 10
 URLSCAN_SUBMIT_FEED_LOOKED_AT = 300     # feed candidates read per run before the corroboration filter
 URLSCAN_SUBMIT_VISIBILITY = "unlisted"  # result page /result/<uuid>/ stays viewable by link (checked 2026-12-02), not in public search
 URLSCAN_SUBMIT_TAGS = ("drainer-watch",)
+
+# ---- pull re-scan of known spenders (rescan.py) ----
+# The head scan sees a block once, with the rules of that day: a subject flagged later (TRON coverage began
+# 2026-11-24; a kit contract had pulled 53 000 USDT on 11-13) or a pull shape a rule skipped (D8 self-pull, fixed
+# 2026-12-12) is never looked at again. Per run and chain: up to RESCAN_SUBJECTS T1/T2 subjects (never re-scanned
+# first, then the oldest), one activity page each (Etherscan txlist / TronGrid account txs), and the blocks of their
+# candidate pull txs re-scanned through the normal detectors (same rules, same guards; evidence / drains dedupe).
+RESCAN_SUBJECTS = {"eth": 8, "base": 8, "bsc": 8, "tron": 10}
+RESCAN_MAX_BLOCKS = {"eth": 16, "base": 30, "bsc": 30, "tron": 40}   # re-scanned blocks per run (all subjects)
+RESCAN_PAGE = 200                     # activity txs per subject per run; a full page continues next run
+RESCAN_LOOKBACK_SEC = 60 * 86400      # the first re-scan of a subject starts this long before its first_seen
+RESCAN_INTERVAL_SEC = 6 * 3600        # a caught-up subject is looked at again after this long
+RESCAN_TIME_BOX = 90                  # seconds per chain job, at most RESCAN_SHARE of what the scan slice has left
+RESCAN_SHARE = 0.35
+RESCAN_OFF_SEC = 7 * 86400            # a chain the Etherscan plan does not cover is retried after this long
