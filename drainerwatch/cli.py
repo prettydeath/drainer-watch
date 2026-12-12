@@ -131,6 +131,10 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
         fpguard.lookup_history(conn, es, rows,          # funders / deposit-address history of the largest pulls
                                time_box=box(fpguard.FP_TIME_BOX, FINISH_STEP_SHARE))
         tick("fp history")
+        from . import sameparty
+        sameparty.lookup(conn, rows, es=es, rpcs=rpcs,  # own-wallet facts (self-tests, gas, permissions) for the policy
+                         time_box=box(sameparty.TIME_BOX, FINISH_STEP_SHARE))
+        tick("same-party facts")
         from . import depsweep
         left = budget_sec - (time.monotonic() - t0)
         trpc = rpcs.get("tron")
