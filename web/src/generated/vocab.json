@@ -673,6 +673,26 @@
   "verified_capped": [
    "Verified source, capped at Suspicious",
    "Etherscan shows verified source code and the only evidence is a split, multi-victim, forwarding or deploy-and-drain pattern; drainers are almost never verified."
+  ],
+  "self_test_capped": [
+   "Operator's own wallets, capped at Suspicious",
+   "Every wallet it pulled from was funded or gassed by this address's own side just before the pull, or got the money back after it: a self-test or wash loop, not theft from an outsider."
+  ],
+  "emergency_gas_own": [
+   "Gas to an own wallet",
+   "The gas sender itself approved the same spender: a victim moving gas to its second wallet, not the operator."
+  ],
+  "nft_own_pull": [
+   "Own NFTs moved",
+   "The NFTs it moved were minted to the approving wallet by this address, or it sent the approval itself."
+  ],
+  "contract_victim_pull": [
+   "Pulled from contracts only",
+   "Every wallet it pulled from is a contract (zap, rebalancer), not a person's account."
+  ],
+  "intent_proxy": [
+   "Per-intent payment proxy",
+   "The contract created in the transaction kept the signed payment itself apart from a fee: a gasless permit or deposit proxy, not a drain."
   ]
  },
  "FAMILIES": {

@@ -289,6 +289,11 @@ Render reads caches only; `cli run` fills them.
     contracts (`drainer_code` / `tiny`); otherwise the rule tier capped at Likely.
   - rescues: TRON permission hijack Likely when a drain recipient is shared by >= 2 hijacking keys (crew), else Suspicious;
     `eoa_spender_multi` Likely only if the victim-harm test passes (one collector, priced, non-round pulls).
+  - audit D (2026-12-12): approval-only kit labels (`approval_fingerprint`, `oneshot_spender`) need an observed pull for
+    Confirmed; `zero_nonce_*` without a pull is Suspicious; batch sweeps (>= 5 wallets per tx in >= 2 txs) are a service
+    shape; `deploy_drain` keeping the payment in the created contract (+ a fee leg) is `intent_proxy`; same-party checks
+    (sameparty.py over the cached `party_cache` facts, fail open): `self_test_capped`, crew legs filtered,
+    `emergency_gas_own`, `nft_own_pull`, `contract_victim_pull`.
 - codeclass (stored metadata: size, selectors, sig_names, verified / TRON names, bytecode flags): drainer_code /
   poisoner / legit_code / tiny / generic / eoa, stored in contracts.code_class.
 - score 0–100 = documented additive weights in constants; tier is the published field.
@@ -306,6 +311,9 @@ approvals(chain,owner,spender,token,tx,block,ts)  -- rolling 7 d, pruned
 tokens(chain,address,symbol,decimals) · codes(chain,address,code_hash,size,skeleton,selectors JSON)
 tron_contracts(address,is_contract,size,kit,puller,origin,name,selectors,checked_at,abi JSON) · tron_fund(funder,recipient,amount,tx,ts,block)
 seeds(address,chain NULL,label,source,added) · meta(k,v)
+party_cache(kind hist|allow|code|tx|mint|perm,chain,key,value JSON,checked_at, PK(kind,chain,key))
+  -- sameparty.py facts for the policy (transfer histories, allowances, code, approval-tx senders, NFT minters, TRON
+  -- permission ops); filled by sameparty.lookup in finish, read offline; re-checked after 7 days
 domains(domain PK,sources bitmask 1=scamsniffer 2=metamask 4=urlscan_pivot (+8/16/32 intel, 64 otx_pdns, 128 research),first_seen NULL|epoch,last_seen,listed 0/1) WITHOUT ROWID
   -- never deleted: a domain that leaves a feed keeps its row (listed=0) and all child rows. Bit 4 (kit pivot) is not a feed: the feed
   -- diff never sets or clears it, and a row with it stays listed

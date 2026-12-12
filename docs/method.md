@@ -229,4 +229,25 @@ a phishing site is never opened, fetched or executed by us.
   A custodial deposit address is never an `operator_wallet` and W12 never raises it. Burn addresses (0x0, 0x…dead,
   the TRON zero address) are never a subject, hub, payout wallet or freeze target. An Approval logged after the
   pull in the same tx is the allowance update of `transferFrom`, not a new approval.
+  Same-party guard (`sameparty.py`, fresh precision audit 2026-12-12): money the operator's own side moved is no
+  theft. A bounded online lookup per run (TronGrid; Etherscan, ETH only on the free plan; public RPC for allowances,
+  code and NFT mints; at most 150 calls per source and 60 s, cached in `party_cache`, re-checked after 7 days) collects
+  the transfer history of the victims of small Confirmed / Likely subjects (<= 5 victims, <= 5 000 USD) and of the
+  subject's side (subject, deployer and its funder, pull callers, recipients, payout wallets). A pulled wallet is the
+  operator's own when the side created it (first-ever transfer: coin or energy from the side, before any token) at most
+  24 h before the pull, or when no outside money was lost: the side, or a wallet the side paid tokens, put in up to
+  7 days before the pull or sent back within 7 days after it at least 90 % of what was pulled. A subject whose every
+  victim is such is an operator self-test or wash loop: capped at Suspicious (`self_test_capped`) even with a kit
+  fingerprint (not a listed seed, a scam attribution or a public kit contract). Gas sent to a wallet that already
+  existed is no sign: kits and hijack crews gas real victims too. A TRON permission-hijack drain does not make a crew
+  when the permission allows only resource operations (energy rental), the key or recipient has a service label, the
+  drained TRX is no more than a fee-sized top-up (<= 200 TRX) paid in just before the change, or the account had paid
+  that recipient before. Emergency gas sent by a
+  wallet that itself approved the same spender (`emergency_gas_own`), NFT operator pulls of NFTs the subject minted to
+  the approver or whose approval it sent itself (`nft_own_pull`), and token-spender pulls whose victims are all
+  contracts (`contract_victim_pull`) count for nothing. A fact that is not cached never changes a rating.
+  Approval-only kit evidence (an MS kit amount, a one-shot spender) is Likely until a pull is observed; an approved
+  spender that has never pulled (`zero_nonce_*`) is Suspicious. A `deploy_drain` whose created contract kept the
+  payment apart from a fee leg is a per-intent permit / deposit proxy (`intent_proxy`). A contract that pulls 5+ wallets
+  in one tx in 2+ txs is a scheduled batch sweep (service shape) even with a generic owner-gated `kit_pull`.
 * Etherscan calls are best effort (free plans may not cover BSC/Base); failures never break a run.

@@ -54,7 +54,9 @@ unnamed contract, or generic code. The rating policy (`drainerwatch/policy.py`) 
 * known service code stays Suspicious unless kit evidence is present;
 * service-shaped money flows stay Suspicious: a contract that pulls the same wallets again on later days, round
   payments swept whole, tiny fees, payouts fanned out to many recipients;
-* signals that turned out to be almost always wrong on their own are leads only.
+* signals that turned out to be almost always wrong on their own are leads only;
+* money that only moved inside the operator's own wallets (self-tests, wash loops, a second wallet of the same
+  person) is not theft, and an approval nobody has pulled through yet is not Confirmed.
 
 The policy only ever lowers a rating and is applied to every stored address on every run, so a change in the rules
 re-rates the whole history.
@@ -68,7 +70,12 @@ On the 175 with a clear answer:
 | Confirmed or Likely that really were drainers | 49 % | 96 % |
 | Real drainers kept at Confirmed or Likely | 86 of 86 | 86 of 86 |
 
-The thresholds were tuned on that same sample, so these figures are optimistic; a fresh sample is due for checking.
+The thresholds were tuned on that same sample, so these figures are optimistic. A fresh sample of 100 live addresses
+(2026-12-12) confirmed it: Confirmed 90 % and Confirmed or Likely 73 % right. Most of the misses were the operator's
+own wallets (kit self-tests, wash loops, key rotation, gas sent to a second wallet of the same person), so the policy
+now also checks who funded a "victim" (`drainerwatch/sameparty.py`): on that sample Confirmed 97 % and Confirmed or
+Likely 89 % right, 62 of 63 real drainers kept. Those rules were written with that sample in view, so a third sample
+is due before trusting these figures.
 A rating is an assessment for investigators, not a finding of fact.
 
 ## What it detects
