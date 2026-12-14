@@ -36,14 +36,11 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: _app/web/package-lock.json
-      # a failed build keeps the template fallback (site/index.html rendered by drainerwatch) instead of no deploy
+      # a failed build stops the deploy: the last good app stays live, the bare template is never published
       - name: Build the web app
-        id: build
-        continue-on-error: true
         working-directory: _app/web
         run: npm ci --no-audit --no-fund && npm run build
       - name: Put the app next to data.json
-        if: steps.build.outcome == 'success'
         run: |
           test -f site/data.json
           find _app/web/dist -name data.json -delete
