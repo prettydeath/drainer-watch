@@ -141,7 +141,11 @@ def merge(conn, shard_paths):
             continue
         src = connect(p)            # make sure the shard has the current schema
         chain = meta_get(src, "shard_chain")
+        role = meta_get(src, "shard_role")
         src.close()
+        if role == "fill":               # a gap-fill shard (fill.py) is applied by the chain's scan job, never merged here
+            log.warning("shard %s is a fill shard; skipped", p)
+            continue
         if not chain:
             log.warning("shard %s has no shard_chain; skipped", p)
             continue

@@ -1,4 +1,4 @@
-"""CLI: python -m drainerwatch <run|loop|scan|merge|finish|render|domains|seeds|backtest>."""
+"""CLI: python -m drainerwatch <run|loop|scan|fill|merge|finish|render|domains|seeds|backtest>."""
 import argparse
 import logging
 import sys
@@ -228,13 +228,19 @@ def cmd_scan(a):
     conn = connect(Path(a.db) if a.db else shards.shard_path(DATA_DIR, chain))
     if shards.init_shard(conn, chain):
         log.info("%s: shard initialised from a full database copy", chain)
+    from . import fill                      # gaps scanned by the parallel fill job (if its shard was downloaded)
+    try:
+        fill.apply(conn, Path(a.fill_db) if a.fill_db else fill.fill_path(DATA_DIR, chain), chain)
+    except Exception as e:  # noqa: BLE001 - the head scan never depends on the fill shard
+        conn.rollback()
+        log.warning("%s: fill shard not applied: %s", chain, redact(e))
     from . import retention                 # bounded retention, before the scan (fewer approvals = fewer D3 lookups)
     t1 = time.monotonic()
     retention.run(conn, chain, seeds=seedmod.refresh(conn), protect=retention.load_protect())
     log.info("%s: retention took %.1f s", chain, time.monotonic() - t1)
     t0 = time.monotonic()
     stats, rpcs, sd, labels, prices = scan_chains(conn, [chain], a.max_blocks, a.budget_sec, source=a.source, t0=t0,
-                                                  share=1.0, backfill=True, rescan=True)
+                                                  share=1.0, backfill=not a.no_backfill, rescan=True)
     rollup.rollup(conn, sd, labels)
     st = stats[chain]
     if not isinstance(st, Exception):
@@ -243,6 +249,17 @@ def cmd_scan(a):
         meta_set(conn, f"stats:{chain}", json.dumps(st))
     conn.commit()
     print(summarize(conn, stats))
+
+
+def cmd_fill(a):
+    from . import fill, shards
+    chain = parse_chains(a.chain)[0]
+    live = Path(a.live) if a.live else shards.shard_path(DATA_DIR, chain)
+    if not live.exists():
+        log.warning("%s: no live shard at %s; nothing to fill", chain, live)
+        return
+    res = fill.run(Path(a.db) if a.db else fill.fill_path(DATA_DIR, chain), live, chain, a.budget_sec)
+    print(f"fill {chain}: {res}")
 
 
 def cmd_merge(a):
@@ -383,7 +400,17 @@ def main(argv=None):
     s.add_argument("--max-blocks", type=int, default=None)
     s.add_argument("--budget-sec", type=int, default=int(env("DRAINERWATCH_BUDGET_SEC", "300")))
     s.add_argument("--env-file", default=None)
+    s.add_argument("--fill-db", default=None, help="gap-fill shard to apply first (default data/drainerwatch-<chain>-fill.sqlite, "
+                                                   "skipped when absent)")
+    s.add_argument("--no-backfill", action="store_true", help="no in-job backfill (a parallel fill job owns the gaps)")
     s.set_defaults(fn=cmd_scan)
+    s = sub.add_parser("fill", help="scan pending gaps of a chain into its gap-fill shard (parallel job, see fill.py)")
+    s.add_argument("--chain", required=True)
+    s.add_argument("--db", default=None, help="fill shard (default data/drainerwatch-<chain>-fill.sqlite; created from --live)")
+    s.add_argument("--live", default=None, help="read-only copy of the live shard (default data/drainerwatch-<chain>.sqlite)")
+    s.add_argument("--budget-sec", type=int, default=int(env("DRAINERWATCH_BUDGET_SEC", "300")))
+    s.add_argument("--env-file", default=None)
+    s.set_defaults(fn=cmd_fill)
     s = sub.add_parser("merge", help="merge chain shards into the main database")
     s.add_argument("shards", nargs="+")
     s.add_argument("--db", default=None)

@@ -60,6 +60,23 @@ jobs:
             echo "::error::release unreachable"; exit 1
           fi
 
+      # chains with a fill job (keep in step with its matrix): its fill shard is applied before the head scan
+      - name: Fetch the gap-fill shard (missing or unreachable = scan without it)
+        if: matrix.chain == 'base'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          C: ${{ matrix.chain }}
+        run: |
+          # never blocks the head scan: bounded wait, every failure only warns
+          rc=0; timeout 180 bash -c '. scripts/release_state.sh && rel_get "$0" "$1"' \
+            "drainerwatch-$C-fill.sqlite.gz" "_rel/drainerwatch-$C-fill.sqlite.gz" || rc=$?
+          if [ $rc -eq 0 ]; then
+            gunzip -c "_rel/drainerwatch-$C-fill.sqlite.gz" > "data/drainerwatch-$C-fill.sqlite" && echo "fill shard from release" \
+              || { echo "::warning::fill shard unreadable; scanning without it"; rm -f "data/drainerwatch-$C-fill.sqlite"; }
+          elif [ $rc -eq 2 ]; then echo "no fill shard"
+          else echo "::warning::fill shard not downloaded (rc $rc); scanning without it"; rm -f "data/drainerwatch-$C-fill.sqlite"
+          fi
+
       - name: Fetch the T1/T2 protect list of the last merge (data branch; missing = lossless retention only)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -83,7 +100,9 @@ jobs:
         run: |
           MB="${{ github.event.inputs.max_blocks }}"
           BS="${{ github.event.inputs.budget_sec }}"
-          python -m drainerwatch scan --chain "${{ matrix.chain }}" --budget-sec "${BS:-420}" ${MB:+--max-blocks "$MB"}
+          # a chain with a fill job leaves its gaps to it (both would pick the same newest gap)
+          NB="${{ matrix.chain == 'base' && '--no-backfill' || '' }}"
+          python -m drainerwatch scan --chain "${{ matrix.chain }}" --budget-sec "${BS:-420}" ${MB:+--max-blocks "$MB"} $NB
 
       - name: Upload the shard
         env:
@@ -95,6 +114,78 @@ jobs:
           . scripts/release_state.sh
           gzip -c "data/drainerwatch-$C.sqlite" > "drainerwatch-$C.sqlite.gz"
           rel_put "drainerwatch-$C.sqlite.gz"
+
+  # Gap fill, in parallel with the scans (2026-12-19): on keyless publicnode the Base head scan uses its whole budget, so
+  # its in-job backfill never runs and pending gaps grew ~50k blocks a day. A second runner (second public-RPC quota)
+  # scans the newest pending gaps of a read-only copy of the live shard into its own fill shard
+  # (drainerwatch-<chain>-fill.sqlite.gz); the chain's next scan job applies it (drainerwatch/fill.py). merge and next
+  # never wait for it, and merge never downloads it.
+  fill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    concurrency:
+      group: drainerwatch-fill-${{ matrix.chain }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        chain: [base]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the live shard (read-only copy) and the fill shard
+        id: restore
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          C: ${{ matrix.chain }}
+        run: |
+          . scripts/release_state.sh
+          mkdir -p data _rel
+          # a transient API error fails the job (a fill shard started over would re-scan what is already waiting)
+          rc=0; rel_get "drainerwatch-$C.sqlite.gz" "_rel/drainerwatch-$C.sqlite.gz" || rc=$?
+          if [ $rc -eq 2 ]; then echo "no live shard for $C yet; nothing to fill"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          elif [ $rc -ne 0 ]; then echo "::error::release unreachable"; exit 1; fi
+          gunzip -c "_rel/drainerwatch-$C.sqlite.gz" > "data/drainerwatch-$C-live.sqlite"
+          rc=0; rel_get "drainerwatch-$C-fill.sqlite.gz" "_rel/drainerwatch-$C-fill.sqlite.gz" || rc=$?
+          if [ $rc -eq 0 ]; then
+            gunzip -c "_rel/drainerwatch-$C-fill.sqlite.gz" > "data/drainerwatch-$C-fill.sqlite" && echo "fill shard from release" \
+              || { echo "::warning::fill shard unreadable; starting a new one"; rm -f "data/drainerwatch-$C-fill.sqlite"; }
+          elif [ $rc -eq 2 ]; then echo "no fill shard yet: a new one is copied from the live shard"
+          else echo "::error::release unreachable"; exit 1; fi
+          rm -f _rel/*.gz
+
+      - uses: actions/setup-python@v5
+        if: steps.restore.outputs.skip != 'true'
+        with:
+          python-version: "3.12"
+      - if: steps.restore.outputs.skip != 'true'
+        run: pip install requests pycryptodome publicsuffixlist
+
+      - name: Fill gaps
+        if: steps.restore.outputs.skip != 'true'
+        env:
+          ETHERSCAN_API_KEYS: ${{ secrets.ETHERSCAN_API_KEYS }}
+          ETH_RPC_URL: ${{ secrets.ETH_RPC_URL }}
+          BSC_RPC_URL: ${{ secrets.BSC_RPC_URL }}
+          BASE_RPC_URL: ${{ secrets.BASE_RPC_URL }}
+          TRONGRID_API_KEYS: ${{ secrets.TRONGRID_API_KEYS }}
+          C: ${{ matrix.chain }}
+        run: |
+          BS="${{ github.event.inputs.budget_sec }}"
+          python -m drainerwatch fill --chain "$C" --budget-sec "${BS:-420}" \
+            --live "data/drainerwatch-$C-live.sqlite" --db "data/drainerwatch-$C-fill.sqlite"
+
+      - name: Upload the fill shard
+        if: steps.restore.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          C: ${{ matrix.chain }}
+        run: |
+          gh release view data-latest >/dev/null 2>&1 || gh release create data-latest --prerelease \
+            --title "data (rolling)" --notes "Rolling scanner state, overwritten by every watch run. Not a software release." || true
+          . scripts/release_state.sh
+          gzip -c "data/drainerwatch-$C-fill.sqlite" > "drainerwatch-$C-fill.sqlite.gz"
+          rel_put "drainerwatch-$C-fill.sqlite.gz"
 
   # merge the shards into the main database, then roll-up, enrichment, exposure, alerts and render
   merge:

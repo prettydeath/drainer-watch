@@ -50,6 +50,8 @@ GAP_HORIZON_SEC = 30 * 86400   # gap intervals (meta gaps:<chain>) older than th
 BACKFILL_RESERVE_SEC = 30      # of the scan budget kept for roll-up + commit after the backfill
 BACKFILL_MIN_SEC = 10          # no backfill slice is started with less time left
 BACKFILL_MAX_TRIES = 3         # a backfill slice with RPC errors is retried this often, then accepted like a head scan does
+FILL_SLICE = 600               # blocks per slice of the parallel gap-fill job (fill.py)
+FILL_REFRESH_SEC = 12 * 3600   # a fully applied fill shard older than this is re-copied from the live shard (bounded size)
 
 SCAMSNIFFER_URL = "https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/address.json"
 SEEDS_REFRESH_SEC = 6 * 3600

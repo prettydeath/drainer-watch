@@ -191,7 +191,14 @@ a phishing site is never opened, fetched or executed by us.
   touching the cursor; it is skipped when the head scan itself is more than one run behind or failed. An interval whose
   blocks the public node no longer serves ("pruned", "missing trie node", "header not found") is marked **lost**, and
   BSC pending blocks older than 12 h are marked lost without probing; timeouts and 429 never mark anything lost
-  (`gap_lost_blocks`, `gap_filled_blocks`). On the free public RPC (publicnode) Base and BSC are latency-bound (measured locally
+  (`gap_lost_blocks`, `gap_filled_blocks`). Base has a separate **gap-fill job** instead (its head scan on the keyless
+  RPC uses the whole budget, so the in-job backfill never ran): a second runner, in parallel with the scans, takes the
+  pending gaps from a read-only copy of the live Base shard and scans the newest of them with the same backfill logic
+  into its own fill shard `drainerwatch-base-fill.sqlite.gz` (a copy of the live shard plus the new rows, with the list
+  of scanned and lost ranges). The next Base scan job applies it before its head scan in one transaction (new rows only,
+  above stored rowid watermarks; scanned ranges settled, lost ones marked lost) and skips its own backfill
+  (`scan --no-backfill`); `python -m drainerwatch fill --chain base` is the same step locally. The merge never reads a
+  fill shard. On the free public RPC (publicnode) Base and BSC are latency-bound (measured locally
   2026-11-24: Base 3.2-4.0 blocks/s with receipts against 5 produced per second; BSC 2.5 blocks/s with getLogs against
   2.2); if a chain cannot keep up, set `BASE_RPC_URL` / `BSC_RPC_URL` (repository secrets, already passed to the jobs)
   to a faster endpoint.
