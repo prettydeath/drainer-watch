@@ -115,6 +115,6 @@ export const METHOD_AXES: [string, string[]][] = [
   ['Split payout', ['split_pull', 'split_xtx', 'pays_known_operator', 'fixed_fee', 'fixed_fee_multi', 'share_grid']],
   ['One-shot', ['oneshot_spender', 'oneshot_hub', 'oneshot_multi', 'prefund_hub', 'prefund_multi', 'owner_collect',
     'owner_gated_puller', 'kit_pull', 'ghost_forward']],
-  ['7702', ['eip7702_sweeper', 'eip7702_operator', 'eip7702_batch', 'batch7702_approve']],
+  ['7702', ['eip7702_sweeper', 'eip7702_operator', 'eip7702_batch', 'batch7702_approve', 'sweeper_7702', 'sweeper_7702_multi']],
   ['Takeover', ['perm_hijack', 'perm_hijack_multi', 'perm_hijack_drain', 'owner_takeover']],
 ]
