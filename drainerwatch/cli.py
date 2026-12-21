@@ -7,8 +7,8 @@ from collections import Counter
 from pathlib import Path
 
 from . import alerts, domains, enrich, exposure, famname, freeze, gaps, rollup, scan, seeds as seedmod
-from .constants import (CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DEPSWEEP_BUDGET_SHARE, DNS_PER_RUN, DOMAINS_TIME_BOX, FINISH_STEP_SHARE,
-                        URLSCAN_PER_RUN, WA_LOCAL_DEFAULT, WALK_BUDGET_SHARE)
+from .constants import (CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DEPSWEEP_BUDGET_SHARE, DNS_PER_RUN, DOMAINS_BUDGET_SHARE,
+                        DOMAINS_MIN_SEC, DOMAINS_TIME_BOX, FINISH_STEP_SHARE, URLSCAN_PER_RUN, WA_LOCAL_DEFAULT, WALK_BUDGET_SHARE)
 from .db import connect
 from .prices import Prices
 from .render import WEB_DIST, render_all
@@ -159,6 +159,13 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
         tick("famname")
     except Exception as e:  # noqa: BLE001 - enrichment is best effort
         log.warning("enrichment failed: %s", redact(e))
+    try:                                                 # phishing domains: public blocklists + urlscan, own sub-budget.
+        left = budget_sec - (time.monotonic() - t0)      # Before freeze / exposure / rollup 3, with a floor: the roll-ups
+        res = domains.run(conn, time_box=max(DOMAINS_MIN_SEC, min(DOMAINS_TIME_BOX, DOMAINS_BUDGET_SHARE * left)))
+        tick("domains")                                  # grew with the evidence table and used to leave it 0 s
+        log.info("domains: %s", res)
+    except Exception as e:  # noqa: BLE001 - best effort
+        log.warning("domains failed: %s", redact(e))
     try:                                                 # freezable stablecoin balances of T1/T2 infrastructure
         frpcs = {c: r for c, r in rpcs.items() if c in freeze.FREEZABLE}
         if "tron" in chains:
@@ -193,13 +200,6 @@ def finish(conn, chains, sd, labels, prices, rpcs, budget_sec, t0, render=True):
         retention.write_protect(conn)
     except Exception as e:  # noqa: BLE001 - best effort
         log.warning("protect list failed: %s", redact(e))
-    try:                                                 # phishing domains: public blocklists + urlscan, own sub-budget
-        left = budget_sec - (time.monotonic() - t0)
-        res = domains.run(conn, time_box=max(0, min(DOMAINS_TIME_BOX, left - 20)))   # keep 20 s for alerts + render
-        tick("domains")
-        log.info("domains: %s", res)
-    except Exception as e:  # noqa: BLE001 - best effort
-        log.warning("domains failed: %s", redact(e))
     try:
         alerts.notify(conn)
         tick("alerts")
