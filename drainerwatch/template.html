@@ -607,6 +607,8 @@ const LABELS = {
   forwarder_7702_multi:['7702 forwarder, 2+ wallets','Two or more wallets were delegated to it.'],
   batch7702_decoy:['Decoy 7702 batch','A wallet on a legitimate 7702 account sent a batch with a decoy router call and tokens to this never-used wallet.'],
   batch7702_decoy_multi:['Decoy 7702 batches, 2+ victims','Received tokens from two or more such batches.'],
+  sweeper_7702:['7702 sweeper shape','A small EIP-7702 delegate (under 1,200 bytes) with a call and a hard-coded address: the shape of a sweeper that sends whatever reaches the wallet to a fixed address.'],
+  sweeper_7702_multi:['7702 sweeper, 3+ wallets','Three or more wallets were delegated to it and either their tokens went to its hard-coded address or many were delegated in one transaction.'],
   full_balance_pull:['Whole balance taken','A pull by a third party left the victim with a zero balance of the token. Raises the score only.'],
   increase_allowance_eoa:['Allowance increase to a wallet','A victim called increaseAllowance for this plain wallet (dapps use contracts).'],
   increase_allowance_pull:['Allowance increase, then pull','That wallet then pulled the victim\'s tokens.'],
@@ -1019,7 +1021,7 @@ function whyShort(c){
                safe_spender:'safe_spender_pull', seaport_zero:'seaport_zero_multi', operator_wallet:'operator_wallet_multi', serial_deployer:'serial_deployer_multi',
                fake_call:'fake_call_multi', fake_call_contract:'fake_call_contract_multi', router_sweep:'router_sweep_multi',
                nft_bulk:'nft_bulk_multi', seaport_fee_drain:'seaport_fee_multi', counterfactual_forward:'counterfactual_multi',
-               forwarder_7702:'forwarder_7702_multi', batch7702_decoy:'batch7702_decoy_multi', zero_nonce_spender:'zero_nonce_multi',
+               forwarder_7702:'forwarder_7702_multi', batch7702_decoy:'batch7702_decoy_multi', sweeper_7702:'sweeper_7702_multi', zero_nonce_spender:'zero_nonce_multi',
                increase_allowance_eoa:'increase_allowance_pull'};
   const pool = (ls.length ? ls : c.labels).filter(l => !(sup[l] && c.labels.includes(sup[l]))).filter(l => !(c.family && (l === 'family_match' || l === 'kit_signature')));
   const all = [...new Set(pool.map(l => labelInfo(l)[0].toLowerCase()))];

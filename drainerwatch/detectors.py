@@ -685,16 +685,16 @@ TRON_PULL_T1_WITH = {"kit_signature", "approval_fingerprint", "approval_kit_shap
 # GitHub / paper research rules G1-G13 (see assign_tier): one G rule never gives T1
 G_T2 = {"fake_call_multi", "fake_call_contract_multi", "phish_multicall", "router_sweep_multi", "nft_bulk_multi",
         "seaport_fee_multi", "batch7702_decoy_multi", "zero_nonce_multi",
-        "increase_allowance_pull", "zero_nonce_pull"}
+        "increase_allowance_pull", "zero_nonce_pull", "sweeper_7702_multi"}
 G_T3 = {"fake_call", "fake_call_contract", "many_funders", "phish_deploy", "router_sweep", "nft_bulk", "seaport_fee_drain",
         "poison_tiny", "poison_counterfeit", "poison_batch", "lookalike_contract", "counterfactual_forward", "counterfactual_multi",
         "forwarder_7702", "forwarder_7702_multi", "batch7702_decoy", "increase_allowance_eoa", "zero_nonce_spender",
-        "tron_sweeper_kit"}
+        "tron_sweeper_kit", "sweeper_7702"}
 # G-rule label -> rule id: T1 needs two DIFFERENT rules
 G_RULE = {"fake_call_multi": "G1", "fake_call_contract_multi": "G1", "phish_multicall": "G3", "router_sweep_multi": "G4",
           "nft_bulk_multi": "G5", "seaport_fee_multi": "G5", "counterfactual_multi": "G8",
           "batch7702_decoy_multi": "G11", "zero_nonce_multi": "G13", "zero_nonce_pull": "G13",
-          "increase_allowance_pull": "G12"}
+          "increase_allowance_pull": "G12", "sweeper_7702_multi": "G14"}
 
 
 def assign_tier(labels, victims, active):

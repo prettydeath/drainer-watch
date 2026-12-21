@@ -6,7 +6,8 @@ from .constants import (BAIT_ADDR_SELECTORS, ERC20_MIN_SELECTORS, ERC20_SELECTOR
                         MS_NEW_COMPANION_SELECTORS, MS_NEW_MIN_BAIT, MS_NEW_MIN_COMPANION, MS_NEW_SELECTORS,
                         OWNER_COLLECTOR_MIN, OWNER_COLLECTOR_SELECTORS, REDFLAG_SELECTORS, SEL_TRANSFER_FROM,
                         SWEEPER_MAX_CODE, TRUSTY_V1_MIN_BAIT, TRUSTY_V1_SELECTORS, VERIFY_ACCOUNT_MIN,
-                        VERIFY_ACCOUNT_SELECTORS, TRON_SWEEPER_SELECTORS, FORWARDER_7702_SELECTORS)
+                        VERIFY_ACCOUNT_SELECTORS, TRON_SWEEPER_SELECTORS, FORWARDER_7702_SELECTORS,
+                        ERC4337_ENTRYPOINTS, SWEEPER_7702_MAX_CODE)
 from .util import keccak
 
 OP_PUSH1, OP_PUSH4, OP_PUSH20, OP_PUSH32 = 0x60, 0x63, 0x73, 0x7F
@@ -311,3 +312,26 @@ def is_sweeper_code(code_hex) -> bool:
         return False
     ops = {op for _, op, _ in iter_ops(strip_metadata(code))}
     return OP_CALLVALUE in ops and OP_PUSH20 in ops and OP_CALL in ops and OP_SLOAD not in ops
+
+
+def sweeper_7702_sinks(code_hex, exclude=()) -> list:
+    """G14 (devx-agent/7702-sweeper-check "high"): a delegate under SWEEPER_7702_MAX_CODE bytes with a CALL and hard-coded
+    PUSH20 addresses other than the delegators (`exclude`), 0x00..00 / 0xff..ff, and no ERC-4337 EntryPoint among them.
+    -> the hard-coded addresses (the sink candidates, in code order), [] when the shape does not match."""
+    code = to_bytes(code_hex)
+    if not code or len(code) >= SWEEPER_7702_MAX_CODE or (len(code) == 23 and code[:3] == b"\xef\x01\x00"):
+        return []
+    skip = {a.lower() for a in exclude or ()}
+    ops = list(iter_ops(strip_metadata(code)))
+    if not any(op == OP_CALL for _, op, _ in ops):
+        return []
+    out = []
+    for _, op, imm in ops:
+        if op != OP_PUSH20 or len(imm) != 20 or imm in (bytes(20), _MASK20):
+            continue
+        a = "0x" + imm.hex()
+        if a in ERC4337_ENTRYPOINTS:
+            return []                       # smart-account shape: the devx rule rates it low
+        if a not in skip and a not in out:
+            out.append(a)
+    return out

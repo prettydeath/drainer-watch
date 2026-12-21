@@ -70,6 +70,10 @@ def describe(type_, d):
         return "; ".join(bits) or "bytecode analysis"
     if type_ == "eip7702_sweeper":
         return f"EIP-7702 delegate: {d.get('authorizations')} authorization(s); {d.get('reason')}"
+    if type_ == "sweeper_7702":
+        return (f"EIP-7702 delegate of {d.get('size')} bytes with a CALL and hard-coded address(es) "
+                f"{', '.join(d.get('sinks') or [])}: {d.get('authorizations')} authorization(s), "
+                f"{len(d.get('outflows') or [])} token outflow(s) from a delegator to those addresses")
     if type_ == "redflag_payable":
         return f"payable call {d.get('name')} with {d.get('value_wei')} wei (native forwarding not visible without traces)"
     if type_ == "eoa_spender_pull":

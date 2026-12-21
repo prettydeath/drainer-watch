@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 
 from . import bytecode, depsweep, fpguard, policy, tradeguard, wrules
-from .constants import (ALLOWLIST, BURN_ADDRESSES, CODEHASH_CLUSTER_MIN, INTEL_CSV, TRON_PULL_MULTI, CHAINS, AMM_FACTORIES, D4_MIN_TXS, D10_MIN_VICTIMS, D10_WINDOW, KIT_PUBLIC_CONTRACTS,
+from .constants import (SWEEPER_7702_T2_VICTIMS, ALLOWLIST, BURN_ADDRESSES, CODEHASH_CLUSTER_MIN, INTEL_CSV, TRON_PULL_MULTI, CHAINS, AMM_FACTORIES, D4_MIN_TXS, D10_MIN_VICTIMS, D10_WINDOW, KIT_PUBLIC_CONTRACTS,
                         KIT_VANITY_RE, MALICIOUS_CATEGORIES, MIN_USD, ONESHOT_T1_WORKERS, POOL_SELECTORS, TRON_ALLOWLIST, TRON_FEE_MIN_HITS,
                         OPERATOR_WALLET_T2, SERIAL_DEPLOYER_T2, TRON_PERM_T2, TRON_PREFUND_T2, VANITY_MIN_APPROVERS)
 from .detectors import assign_tier, score_of, window_hit
@@ -139,7 +139,7 @@ def rollup(conn, seeds, labels, now=None):
                                    vapp=set(), ghosts=set(), bfwd=set(), kept=False, tsp=set(), takeovers=set(),
                                    safe_app=set(), safe_pull=set(), sz=set(), a7702=False, a7702_c0=False, grid=False,
                                    dd_strong=False, g=defaultdict(set), cf_children=set(), ghost_rep=set(),
-                                   tep=[], tcp=[], tmax=False, tpuller=False,
+                                   tep=[], tcp=[], tmax=False, tpuller=False, s7702=set(), s7702_out=0,
                                    # tradeguard: guarded pulls, those judged trade / settlement, their types
                                    g_pulls=0, g_trade=0, g_settle=0, trade_types=set()))
     tv = tradeguard.load_verdicts(conn)
@@ -225,6 +225,10 @@ def rollup(conn, seeds, labels, now=None):
             p["frs_kit"] = p["frs_kit"] or bool(d.get("kit"))
         elif t == "eip7702_sweeper":
             p["victims"].update(d.get("delegators", []))
+        elif t == "sweeper_7702":                  # G14: delegators of a sweeper-shaped delegate
+            p["victims"].update(d.get("delegators", []))
+            p["s7702"].update(d.get("delegators", []))
+            p["s7702_out"] += len(d.get("outflows") or [])
         elif t == "owner_collect":
             p["victims"].add(d.get("victim"))
             p["op7702"] = p["op7702"] or bool(d.get("operator_7702"))
@@ -370,6 +374,10 @@ def rollup(conn, seeds, labels, now=None):
             lb.add("family_match")
         if "eip7702_sweeper" in p["types"]:
             lb.add("eip7702_sweeper")
+        if "sweeper_7702" in p["types"]:
+            lb.add("sweeper_7702")
+            if len(p["s7702"]) >= SWEEPER_7702_T2_VICTIMS and (p["s7702_out"] or "eip7702_batch" in p["types"]):
+                lb.add("sweeper_7702_multi")     # victims' authorisations + an outflow to the sink / a mass delegation
         if "redflag_payable" in p["types"]:
             lb.add("redflag_payable")
         for t in ("approval_fingerprint", "bait_payable", "bait_withdraw", "split_xtx"):

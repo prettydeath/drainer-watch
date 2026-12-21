@@ -31,7 +31,10 @@ SEL_EVENTS = K.selector("events()")
 # claim(uint256) of a staking contract is not Claim(address) of a bait)
 KIT_FUNCTIONS = {"Verify20", "Verify10", "controlAndTransferToken", "transferFromToken", "pullFunds", "claimToken",
                  "drainWallet", "SecurityUpdate", "Connect", "Claim", "ClaimReward", "ClaimRewards"}
-KIT_CONTRACT_RE = re.compile(r"^(walletverifier|netkiller\w*|verifyaccount|tronverification|drainer\w*)$", re.I)
+# EIP-7702 sweeper names (Etherscan names of the "Crime" delegates, eip7702-phishing-artifacts): checked before the legit
+# names, else CrimeMulticall would read as a multicall utility
+KIT_CONTRACT_RE = re.compile(r"^(walletverifier|netkiller\w*|verifyaccount|tronverification|drainer\w*|"
+                             r"\w*crimeenjoyor\w*|crimemulticall|crimeexecutoor|porwarder)$", re.I)
 POISONER_NAME_RE = re.compile(r"(addresspoisoner|dirtyphisher)", re.I)
 LEGIT_NAME_RE = re.compile(
     r"(forwarder|erc2771|gnosissafe|^safe(proxy|l2)?\b|safeproxy|simpleaccount|^account$|delegator|^delegate|"

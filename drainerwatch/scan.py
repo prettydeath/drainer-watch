@@ -16,7 +16,7 @@ from .constants import (GAP_AFTER_SEC, ALLOWLIST, ALLOWLIST_CSV, APPROVAL_KEEP_S
                         PERMIT2, PERMIT_SELECTORS, PHISH_MULTICALL_SELECTORS, SEL_INCREASE_ALLOWANCE, REDFLAG_SELECTORS, SEL_MS_NEW_DEPOSIT, SEL_MULTICALL_DEADLINE,
                         SEL_P2_TRANSFER_FROM, SEL_P2_TRANSFER_FROM_BATCH, SEL_R02_EXACT_INPUT_SINGLE, SEL_TRANSFER_FROM,
                         SEL_V3_EXACT_INPUT_SINGLE, SWAP_V2_ETH_IN_SELECTORS, SWAP_V2_SELECTORS, XSPLIT_MAX_GAP, ZERO,
-                        BURN_ADDRESSES)
+                        BURN_ADDRESSES, LEGIT_7702_DELEGATES)
 from .db import SPLIT_ROLES, add_evidence, meta_get, meta_set
 from .gaps import add_gap, load_gaps  # noqa: F401 - load_gaps is re-exported
 from .seeds import load_allowlist
@@ -715,6 +715,13 @@ def add_evidence_pending(ctx, type_, address, tx, block, detail):
     return not exists
 
 
+def sweeper_7702_outflows(transfers, delegators, sinks, cap=10):
+    """G14: Transfer logs of the chunk from a delegator (recovered authority) to a hard-coded address of its delegate."""
+    dl, sk = set(delegators or ()), set(sinks or ())
+    return [dict(tx=t["tx"], victim=t["frm"], token=t["token"], to=t["to"]) for t in transfers
+            if t["frm"] in dl and t["to"] in sk and t["value"] > 0][:cap]
+
+
 # ---------- ETH full-block pass: type-4, creations, red-flag payable ----------
 def eth_block_pass(ctx, a, b, txmeta=None):
     rpc, conn = ctx.rpc, ctx.conn
@@ -849,6 +856,14 @@ def eth_block_pass(ctx, a, b, txmeta=None):
             ctx.emit("eip7702_sweeper", d, v["tx"], v["block"],
                      dict(authorizations=v["n"], delegators=v["delegators"],
                           reason="seed" if seed else "small contract: CALLVALUE+PUSH20+CALL, no SLOAD"))
+        sinks = [] if not code or d in LEGIT_7702_DELEGATES or ctx.is_allowed(d) else \
+            bytecode.sweeper_7702_sinks(code, exclude=v["delegators"])
+        if sinks:                       # G14: the devx 7702-sweeper-check shape; outflow = a delegator's token to a sink
+            outs = sweeper_7702_outflows(ctx.chunk_tr, v["delegators"], sinks)
+            ctx.emit("sweeper_7702", d, v["tx"], v["block"],
+                     dict(authorizations=v["n"], delegators=v["delegators"], size=len(code) // 2 - 1, sinks=sinks[:5],
+                          outflows=outs, reason="small delegate (< 1,200 B) with CALL and a hard-coded address"))
+            ctx.stats["g14_sweeper_7702"] += 1
         if code and code != "0x":
             ctx.d5(d, v["tx"], v["block"], extra=dict(delegate=True))
     ctx.stats["delegates"] += len(delegates)

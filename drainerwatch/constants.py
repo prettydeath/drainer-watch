@@ -424,6 +424,15 @@ MIN_USD = 1.0
 APPROVAL_KEEP_SEC = 7 * 86400
 SWEEP_WINDOW = 72 * 3600
 SWEEPER_MAX_CODE = 1024
+# G14 7702 sweeper (rule of devx-agent/7702-sweeper-check, MIT, worker/src/core.js assessDelegate "high"): a delegate
+# under 1,200 bytes (whole runtime) with a CALL and a hard-coded PUSH20 address that is not the delegator, not 0x00..00 /
+# 0xff..ff and not an ERC-4337 EntryPoint (a reference to one = smart-account shape, no sweeper). T2 only with
+# >= SWEEPER_7702_T2_VICTIMS recovered delegators AND an observed outflow from one of them to a hard-coded address or a
+# mass delegation (eip7702_batch) of the same delegate; never T1 from the code shape.
+SWEEPER_7702_MAX_CODE = 1200
+SWEEPER_7702_T2_VICTIMS = 3
+ERC4337_ENTRYPOINTS = {"0x5ff137d4b0fdcd49dca30c7cf57e578a026d2789", "0x0000000071727de22e5e9d8baf0edac6f37da032",
+                       "0x4337084d9e255ff0702461cf8895ce9e3b5ff108"}
 
 # Benign allowlist (tx.to must never become a drainer). Chain-agnostic: many are CREATE2 at the same address.
 # Sources: official docs / deployment lists of each protocol; extend per operator in data/allowlist.csv.
@@ -644,7 +653,7 @@ SERIAL_DEPLOYER_T2 = 3
 SCORE = {"seed": 50, "approval_fingerprint": 50, "bait_payable": 35, "kit_signature": 25, "split_xtx": 35,
          "foreign_recipient_swap": 15, "foreign_swap_multi": 20, "foreign_swap_kit": 30, "owner_gated_puller": 10,
          "cluster_inherited": 0, "split_pull": 45, "victims3": 15, "family_match": 25, "pays_known_operator": 30,
-         "multi_victim_pull": 20, "eoa_spender_pull": 15, "eoa_spender_multi": 20, "pays_inferred_operator": 10, "spoof_split": 5, "eip7702_sweeper": 15, "redflag_payable": 10, "redflag_selectors": 10,
+         "multi_victim_pull": 20, "eoa_spender_pull": 15, "eoa_spender_multi": 20, "pays_inferred_operator": 10, "spoof_split": 5, "eip7702_sweeper": 15, "sweeper_7702": 15, "sweeper_7702_multi": 25, "redflag_payable": 10, "redflag_selectors": 10,
          "activity": 5, "usd_1k": 5, "wa_scam": 10,
          # kit notes K1-K14 rules
          "kit_exact": 40, "kit_deposit": 30, "gen_back_transfer": 5, "ms_deadline": 40, "oneshot_hub": 35,
