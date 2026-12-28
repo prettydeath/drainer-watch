@@ -898,15 +898,25 @@ def clusters(conn, rows, labels=None, allow=None):
     groups = defaultdict(list)
     for k in list(parent):
         groups[find(k)].append(k)
+    by_root = defaultdict(list)                 # root -> its shared wallets, in the order of `shared`
+    for (c, w), m in shared.items():
+        by_root[find((c, m[0]["drainer"]))].append(w)
     own = {k: r["tier"] for k, r in flagged.items()}
     for root, members in groups.items():
         chain = members[0][0]
-        wallets = sorted(w for (c, w), m in shared.items() if c == chain and (c, m[0]["drainer"]) in parent
-                         and find((c, m[0]["drainer"])) == root)
+        mine = by_root[root]
+        wallets = sorted(mine)
         cid = "op_" + hashlib.sha256(f"{chain}:{wallets[0]}".encode()).hexdigest()[:10]
         # a member whose own evidence was capped (service shape, trades, weak-only...) lends no tier, even when a
         # later step (W12 / W13) re-raised it before this ran
         best = min([TIER_RANK[own[k]] for k in members if not set(flagged[k]["labels"]) & ANY_CAP] or [3])
+        better = {m for m in members if TIER_RANK[own[m]] == best
+                  and set(flagged[m]["labels"]) - STATIC_LABELS - {"cluster_inherited"}}
+        good = {w: any((chain, y["drainer"]) in better for y in shared[(chain, w)]) for w in mine}
+        of = defaultdict(list)                  # member address -> its (wallet, payout) entries, in the old order
+        for w in mine:
+            for x in shared[(chain, w)]:
+                of[x["drainer"]].append((w, x))
         for k in members:
             r = flagged[k]
             r["cluster"] = cid
@@ -914,10 +924,7 @@ def clusters(conn, rows, labels=None, allow=None):
                 continue
             if not (set(r["labels"]) - STATIC_LABELS - {"cluster_inherited"}):
                 continue                                   # static-only member: no independent evidence
-            better = {m for m in members if TIER_RANK[own[m]] == best
-                      and set(flagged[m]["labels"]) - STATIC_LABELS - {"cluster_inherited"}}
-            links = [(w, x) for (c, w), ms in shared.items() if c == chain
-                     for x in ms if x["drainer"] == k[1] and any((c, y["drainer"]) in better for y in ms)]
+            links = [(w, x) for w, x in of[k[1]] if good[w]]
             if not links:
                 continue
             n_wallets = len({w for w, _ in links})

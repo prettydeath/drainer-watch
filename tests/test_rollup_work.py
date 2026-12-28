@@ -1,6 +1,12 @@
 """The roll-up does less work and answers the same. Synthetic addresses only."""
+import copy
+import hashlib
+import random
+from collections import defaultdict
+
 from drainerwatch import policy, rollup, sameparty
 from drainerwatch.db import add_evidence
+from drainerwatch.rollup import ANY_CAP, CAPPED_LABELS, STATIC_LABELS, TIER_RANK, is_legit_subject
 from drainerwatch.seeds import SeedSet
 from tests.helpers import a, make_ctx, tx_hash
 
@@ -136,3 +142,118 @@ def test_trade_legs_deletes_the_same_rows():
         left.append([tuple(r) for r in c.execute("SELECT chain,tx,log_index,victim,drainer FROM drains ORDER BY 1,2,3")])
     assert left[0] == left[1] == [("bsc", "t1", 0, "v1", d), ("eth", "t1", 2, "v2", d), ("eth", "t1", 3, "v1", other),
                                   ("eth", "t2", 0, None, d), ("eth", "t4", 0, "v4", d)]
+
+
+# ---------- clusters ----------
+def _old_clusters(conn, rows, labels=None, allow=None):
+    """R-A4 shared collectors. Flagged subjects (contracts or EOA drainers) that share a payout wallet (split payout,
+    D8 collector, MS customer) form one operator cluster: union-find over (chain, payout wallet) with >= 2 flagged
+    subjects. cluster id = "op_" + sha256(chain:min shared wallet)[:10] (stable while that wallet stays shared).
+    Tier inheritance (label cluster_inherited): a member is raised to the cluster's best OWN tier only if
+      * both it and the better-tier member have their own behavioural evidence (labels outside STATIC_LABELS), and
+      * the link is not a single weak one: >= 2 shared wallets with better-tier members, or >= 2 payout txs to them,
+        and at least one shared wallet is not a customer-only link (multi-tenant MS bait contracts share customers).
+    Inheritance is computed from own tiers only (no chaining through inherited tiers). Mutates rows in place."""
+    flagged = {(r["chain"], r["address"]): r for r in rows}
+    by_wallet = defaultdict(list)
+    for p in conn.execute("SELECT chain,drainer,wallet,role,txs FROM payouts"):
+        k = (p["chain"], p["drainer"])
+        if k in flagged and p["wallet"] != p["drainer"] and not is_legit_subject(p["chain"], p["wallet"], labels or {},
+                                                                                  allow=allow):
+            by_wallet[(p["chain"], p["wallet"])].append(dict(drainer=p["drainer"], role=p["role"], txs=p["txs"] or 0))
+    shared = {w: m for w, m in by_wallet.items() if len({x["drainer"] for x in m}) >= 2}
+    parent = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for (chain, _), members in shared.items():
+        ks = [(chain, x["drainer"]) for x in members]
+        for k in ks[1:]:
+            parent[find(ks[0])] = find(k)
+    groups = defaultdict(list)
+    for k in list(parent):
+        groups[find(k)].append(k)
+    own = {k: r["tier"] for k, r in flagged.items()}
+    for root, members in groups.items():
+        chain = members[0][0]
+        wallets = sorted(w for (c, w), m in shared.items() if c == chain and (c, m[0]["drainer"]) in parent
+                         and find((c, m[0]["drainer"])) == root)
+        cid = "op_" + hashlib.sha256(f"{chain}:{wallets[0]}".encode()).hexdigest()[:10]
+        # a member whose own evidence was capped (service shape, trades, weak-only...) lends no tier, even when a
+        # later step (W12 / W13) re-raised it before this ran
+        best = min([TIER_RANK[own[k]] for k in members if not set(flagged[k]["labels"]) & ANY_CAP] or [3])
+        for k in members:
+            r = flagged[k]
+            r["cluster"] = cid
+            if TIER_RANK[own[k]] <= best or set(r["labels"]) & CAPPED_LABELS:
+                continue
+            if not (set(r["labels"]) - STATIC_LABELS - {"cluster_inherited"}):
+                continue                                   # static-only member: no independent evidence
+            better = {m for m in members if TIER_RANK[own[m]] == best
+                      and set(flagged[m]["labels"]) - STATIC_LABELS - {"cluster_inherited"}}
+            links = [(w, x) for (c, w), ms in shared.items() if c == chain
+                     for x in ms if x["drainer"] == k[1] and any((c, y["drainer"]) in better for y in ms)]
+            if not links:
+                continue
+            n_wallets = len({w for w, _ in links})
+            n_txs = sum(x["txs"] for _, x in links)
+            if n_wallets < 2 and n_txs < 2:
+                continue                                   # single weak link
+            if all(x["role"] == "customer" for _, x in links):
+                continue
+            target = max(best, 2)                          # inheritance never grants T1: T1 needs own evidence
+            if TIER_RANK[own[k]] <= target:
+                continue
+            r["tier"] = {2: "T2", 3: "T3"}[target]
+            r["labels"] = sorted(set(r["labels"]) | {"cluster_inherited"})
+
+
+LABEL_POOL = [sorted(STATIC_LABELS)[:4], sorted(CAPPED_LABELS)[:3], sorted(policy.CAP_LABELS)[:3], ["cluster_inherited"],
+              ["bait_payable", "split_pull", "owner_collect", "multi_victim_pull"]]
+
+
+def _cluster_case(seed):
+    rnd = random.Random(seed)
+    c = make_ctx().conn
+    rows = []
+    for chain in ("eth", "bsc"):
+        subjects = [a(i + 1) for i in range(rnd.randint(5, 40))]
+        for s in subjects:
+            labels = set()
+            for pool, chance in zip(LABEL_POOL, (0.4, 0.07, 0.07, 0.07, 0.7)):
+                if rnd.random() < chance:
+                    labels.update(rnd.sample(pool, rnd.randint(1, len(pool) if len(pool) < 3 else 2)))
+            rows.append(dict(chain=chain, address=s, tier=rnd.choice(["T1", "T2", "T3"]), labels=sorted(labels)))
+        for w in range(rnd.randint(1, len(subjects))):
+            # mostly fresh wallets; sometimes a subject's own address (wallet == drainer pays nothing to anyone)
+            wallet = rnd.choice(subjects) if rnd.random() < 0.1 else a(0x1000 + w)
+            for s in rnd.sample(subjects, rnd.randint(1, min(6, len(subjects)))):
+                c.execute("INSERT OR IGNORE INTO payouts(chain,drainer,wallet,role,txs) VALUES(?,?,?,?,?)",
+                          (chain, s, wallet, rnd.choice(["customer", "customer", "collector", "operator"]),
+                           rnd.randint(0, 3)))
+    c.commit()
+    rnd.shuffle(rows)
+    return c, rows
+
+
+def test_clusters_give_the_same_rows():
+    inherited = big = 0
+    for seed in range(200):
+        c, rows = _cluster_case(seed)
+        old, new = copy.deepcopy(rows), copy.deepcopy(rows)
+        _old_clusters(c, old)
+        rollup.clusters(c, new)
+        assert old == new, seed
+        inherited += sum("cluster_inherited" in n["labels"] and "cluster_inherited" not in r["labels"]
+                         for n, r in zip(new, rows))
+        sizes = defaultdict(int)
+        for r in new:
+            if r.get("cluster"):
+                sizes[(r["chain"], r["cluster"])] += 1
+        big += any(n >= 3 for n in sizes.values())
+    assert inherited and big
