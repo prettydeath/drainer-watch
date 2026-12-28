@@ -174,7 +174,7 @@ class Context:
         self.stats = {}
         self.cc = {}
         self._hash_n = None
-        self.party = sameparty.Judge(conn)
+        self.party = sameparty.Judge(conn, legs=self.legs)
 
     def batch_sweep(self, k):
         """A contract pulling >= BATCH_VICTIMS distinct wallets in one tx, in >= BATCH_TXS txs: a scheduled deposit

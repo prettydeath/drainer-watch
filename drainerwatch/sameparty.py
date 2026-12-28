@@ -193,10 +193,11 @@ def victim_inside(h, v, t0, pulled, side, paid):
 class Judge:
     """Offline same-party checks over the cached facts (Data), the evidence and the wallet labels."""
 
-    def __init__(self, conn, data=None):
+    def __init__(self, conn, data=None, legs=None):
         self.conn = conn
         self.data = data or Data(conn)
         self.chains = {c for c, _ in self.data.hist}
+        self.legs = legs              # policy.Context.legs (the drains table in memory), or None: read the database
         self._labels = None
         self._changes = None
 
@@ -217,6 +218,10 @@ class Judge:
         chain, subject = r["chain"], r["address"]
         if lb & SELF_TEST_KEEP or chain not in self.chains:
             return False
+        if self.legs is not None:     # pulled wallets decide whenever there are any (vs = pulls or seen): no reads
+            pulled = {x[1] for x in self.legs.get((chain, subject), ()) if x[1] and x[0]}
+            if pulled and (len(pulled) > SUBJECT_MAX_VICTIMS or any((chain, v) not in self.data.hist for v in pulled)):
+                return False
         amounts = {}
         side, pulls, seen = subject_facts(self.conn, chain, subject, amounts)
         vs = pulls or seen
