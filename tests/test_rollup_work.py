@@ -102,3 +102,37 @@ def test_poison_keys_of_every_row_of_an_address_are_collected():
     one, four, six = "px_8ef01852c7", "px_fac5ba168c", "px_317eca15cc"
     assert got == {a(0x901): one, a(0x902): one, a(0x903): one, a(0x904): four, a(0x905): four, a(0x906): six,
                    a(0x907): None}
+
+
+# ---------- trade legs ----------
+def _old_drop(conn, trade_legs):
+    for (chain, addr), legs in trade_legs.items():
+        conn.executemany("DELETE FROM drains WHERE chain=? AND drainer=? AND tx=? AND victim=?",
+                         [(chain, addr, tx, v) for tx, v in legs])
+
+
+def _trade_db():
+    c = make_ctx().conn
+    d, other = a(0xD1), a(0xD2)
+    for tx, victim, drainer, chain, li in [("t1", "v1", d, "eth", 0), ("t1", "v1", d, "eth", 1),   # one leg, two rows
+                                           ("t1", "v2", d, "eth", 2),                              # not a leg
+                                           ("t1", "v1", other, "eth", 3),                          # another drainer
+                                           ("t1", "v1", d, "bsc", 0),                              # another chain
+                                           ("t2", None, d, "eth", 0),                              # NULL never matches
+                                           ("t3", "5", d, "eth", 0),                               # matches the number 5
+                                           ("t4", "v4", d, "eth", 0), ("t5", "v5", other, "eth", 0)]:
+        _drain(c, tx, victim, drainer, a(0xEE), chain=chain, li=li)
+    c.commit()
+    return c, {("eth", d): {("t1", "v1"), ("t9", "v9"), ("t2", None), ("t3", 5)},
+               ("eth", other): {("t5", "v5")}, ("eth", a(0xD3)): {("t4", "v4")}}
+
+
+def test_trade_legs_deletes_the_same_rows():
+    d, other = a(0xD1), a(0xD2)
+    left = []
+    for drop in (_old_drop, rollup.drop_trade_legs):
+        c, legs = _trade_db()
+        drop(c, legs)
+        left.append([tuple(r) for r in c.execute("SELECT chain,tx,log_index,victim,drainer FROM drains ORDER BY 1,2,3")])
+    assert left[0] == left[1] == [("bsc", "t1", 0, "v1", d), ("eth", "t1", 2, "v2", d), ("eth", "t1", 3, "v1", other),
+                                  ("eth", "t2", 0, None, d), ("eth", "t4", 0, "v4", d)]

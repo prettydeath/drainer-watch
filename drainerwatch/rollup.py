@@ -94,6 +94,20 @@ def purge_allowlisted(conn, allow):
     return n
 
 
+def drop_trade_legs(conn, trade_legs):
+    """Delete the drains rows of judged trade legs: {(chain, drainer): {(tx, victim)}}. One pass over the subject's rows;
+    `DELETE ... AND tx=? AND victim=?` walked all of them for every leg."""
+    for (chain, addr), legs in trade_legs.items():   # a trade is never a drain: no victim, no USD loss
+        plain = {(tx, v) for tx, v in legs if isinstance(tx, str) and isinstance(v, str)}
+        if plain:
+            ids = [(r[0],) for r in conn.execute("SELECT rowid,tx,victim FROM drains WHERE chain=? AND drainer=?",
+                                                 (chain, addr)) if (r[1], r[2]) in plain]
+            conn.executemany("DELETE FROM drains WHERE rowid=?", ids)
+        odd = [(chain, addr, tx, v) for tx, v in legs if (tx, v) not in plain]
+        if odd:                                      # anything but two strings keeps SQL's own comparison rules
+            conn.executemany("DELETE FROM drains WHERE chain=? AND drainer=? AND tx=? AND victim=?", odd)
+
+
 def load_verified(conn):
     """(chain, address) -> dict(verified, name); a proxy counts as verified only if its implementation is."""
     out = {}
@@ -328,9 +342,7 @@ def rollup(conn, seeds, labels, now=None):
         for r in conn.execute("SELECT DISTINCT chain,drainer,tx,victim FROM drains"):
             if (r["chain"], r["drainer"], r["tx"]) in txs and tv.get((r["chain"], r["tx"], r["victim"])):
                 trade_legs[(r["chain"], r["drainer"])].add((r["tx"], r["victim"]))
-    for (chain, addr), legs in trade_legs.items():   # a trade is never a drain: no victim, no USD loss
-        conn.executemany("DELETE FROM drains WHERE chain=? AND drainer=? AND tx=? AND victim=?",
-                         [(chain, addr, tx, v) for tx, v in legs])
+    drop_trade_legs(conn, trade_legs)
     settle_funded = tradeguard.settlement_funded(conn)
     dr = {}
     for r in conn.execute("SELECT chain,drainer,COUNT(*) n,COALESCE(SUM(usd),0) usd FROM drains GROUP BY chain,drainer"):
