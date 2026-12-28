@@ -1,7 +1,8 @@
 """The roll-up does less work and answers the same. Synthetic addresses only."""
-from drainerwatch import policy, sameparty
+from drainerwatch import policy, rollup, sameparty
 from drainerwatch.db import add_evidence
-from tests.helpers import make_ctx, tx_hash
+from drainerwatch.seeds import SeedSet
+from tests.helpers import a, make_ctx, tx_hash
 
 TS = 1_800_000_000
 TUSDT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
@@ -78,3 +79,26 @@ def test_self_test_with_legs_reads_nothing_when_pulled_wallets_decide():
 def test_context_hands_its_legs_to_the_judge():
     ctx = policy.Context(make_ctx().conn)
     assert ctx.party.legs is ctx.legs
+
+
+# ---------- poison keys ----------
+def test_poison_keys_of_every_row_of_an_address_are_collected():
+    """The clusters come from the keys (tx / lookalike) of all poison rows of an address, repeated or missing."""
+    c = make_ctx().conn
+    evidence = [(1, "poison_tiny", dict(txs=["t1", "t2"], lookalikes=["L1"])),
+                (1, "poison_tiny", dict(txs=["t2", "t3"], lookalikes=["L1", "L2"])),
+                (1, "poison_batch", {}),                                  # neither txs nor lookalikes
+                (2, "poison_counterfeit", dict(txs=["t3"])),              # shares a tx with 1 (its second row)
+                (3, "poison_tiny", dict(lookalikes=["L2"])),              # shares a lookalike with 1
+                (4, "poison_batch", dict(txs=["t9"], lookalikes=["L9"])),
+                (4, "poison_tiny", dict(txs=["t9"])),
+                (5, "poison_tiny", dict(lookalikes=["L9"])),
+                (6, "poison_tiny", dict(txs=["t7"])),                     # keys nobody shares
+                (7, "poison_tiny", {})]                                   # no keys at all
+    for i, (x, kind, detail) in enumerate(evidence):
+        add_evidence(c, "eth", a(0x900 + x), kind, tx_hash(i + 1), 1, TS, detail)
+    c.commit()
+    got = {r["address"]: r.get("cluster") for r in rollup.rollup(c, SeedSet(), {})}
+    one, four, six = "px_8ef01852c7", "px_fac5ba168c", "px_317eca15cc"
+    assert got == {a(0x901): one, a(0x902): one, a(0x903): one, a(0x904): four, a(0x905): four, a(0x906): six,
+                   a(0x907): None}

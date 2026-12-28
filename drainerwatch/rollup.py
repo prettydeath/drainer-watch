@@ -313,7 +313,9 @@ def rollup(conn, seeds, labels, now=None):
             elif t in G_DRAIN_TYPES or t in ("zero_nonce_spender", "increase_allowance_eoa", "forwarder_7702", "many_funders"):
                 p["victims"] |= vs
             if t.startswith("poison_"):
-                p["pkeys"] = p.get("pkeys", set()) | set(d.get("txs") or []) | set(d.get("lookalikes") or [])
+                pk = p.setdefault("pkeys", set())      # in place: `a | b | c` copied the whole set for every row
+                pk.update(d.get("txs") or [])
+                pk.update(d.get("lookalikes") or [])
         elif t == "full_balance_pull":
             p["g"][t].add(d.get("victim"))
         if t in ("split_pull", "split_xtx") and not d.get("spoof") and d.get("recipients"):
