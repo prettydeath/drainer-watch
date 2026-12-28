@@ -257,3 +257,43 @@ def test_clusters_give_the_same_rows():
                 sizes[(r["chain"], r["cluster"])] += 1
         big += any(n >= 3 for n in sizes.values())
     assert inherited and big
+
+
+# ---------- allowlist purge ----------
+def _old_purge(conn, allow):
+    n = 0
+    for ch, addrs in allow.items():
+        for a in addrs:
+            for sql, args in (("DELETE FROM evidence WHERE chain=? AND address=?", (ch, a)),
+                              ("DELETE FROM drains WHERE chain=? AND drainer=?", (ch, a)),
+                              ("DELETE FROM payouts WHERE chain=? AND (drainer=? OR wallet=?)", (ch, a, a))):
+                n += max(0, conn.execute(sql, args).rowcount)
+    return n
+
+
+def _purge_db():
+    c = make_ctx().conn
+    ok, x, y = a(0xA11), a(0xB1), a(0xB2)
+    for i, (chain, drainer, wallet) in enumerate([("eth", ok, ok), ("eth", ok, x), ("eth", x, ok), ("eth", x, y),
+                                                  ("bsc", ok, ok), ("bsc", x, ok)]):
+        c.execute("INSERT INTO payouts(chain,drainer,wallet,role) VALUES(?,?,?,'customer')", (chain, drainer, wallet))
+        add_evidence(c, chain, drainer, "split_pull", tx_hash(i), 1, TS, {})
+        _drain(c, tx_hash(i), y, drainer, wallet, chain=chain)
+    c.commit()
+    return c, {"eth": {ok}}
+
+
+def test_purge_removes_and_counts_the_same_rows():
+    got = []
+    for purge in (_old_purge, rollup.purge_allowlisted):
+        c, allow = _purge_db()
+        n = purge(c, allow)
+        got.append((n, {t: sorted(tuple(r) for r in c.execute(f"SELECT {cols} FROM {t}"))
+                        for t, cols in (("evidence", "chain,address,tx"), ("drains", "chain,tx,drainer"),
+                                        ("payouts", "chain,drainer,wallet"))}))
+    assert got[0] == got[1]
+    n, left = got[1]
+    ok, x, y = a(0xA11), a(0xB1), a(0xB2)
+    assert n == 7                               # 2 evidence, 2 drains, 3 payouts (drainer == wallet counted once)
+    assert left["payouts"] == [("bsc", x, ok), ("bsc", ok, ok), ("eth", x, y)]
+    assert len(left["evidence"]) == len(left["drains"]) == 4

@@ -89,7 +89,8 @@ def purge_allowlisted(conn, allow):
         for a in addrs:
             for sql, args in (("DELETE FROM evidence WHERE chain=? AND address=?", (ch, a)),
                               ("DELETE FROM drains WHERE chain=? AND drainer=?", (ch, a)),
-                              ("DELETE FROM payouts WHERE chain=? AND (drainer=? OR wallet=?)", (ch, a, a))):
+                              ("DELETE FROM payouts WHERE chain=? AND drainer=?", (ch, a)),   # each on its own index:
+                              ("DELETE FROM payouts WHERE chain=? AND wallet=?", (ch, a))):   # `OR` walked the chain
                 n += max(0, conn.execute(sql, args).rowcount)
     return n
 
