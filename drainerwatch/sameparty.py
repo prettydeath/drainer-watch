@@ -198,17 +198,19 @@ class Judge:
         self.data = data or Data(conn)
         self.chains = {c for c, _ in self.data.hist}
         self.legs = legs              # policy.Context.legs (the drains table in memory), or None: read the database
-        self._labels = None
+        self._labels = {}             # (chain, address) -> category, filled on demand (the table can hold millions)
         self._changes = None
 
     def service(self, chain, a):
         """A wallet-attribution label with a non-malicious category (exchange, defi, bridge, entity, ...)."""
-        if self._labels is None:
+        k = (chain, a)
+        if k not in self._labels:
             try:
-                self._labels = {(r[0], r[1]): r[2] for r in self.conn.execute("SELECT chain,address,category FROM labels")}
-            except Exception:  # noqa: BLE001
-                self._labels = {}
-        cat = self._labels.get((chain, a))
+                row = self.conn.execute("SELECT category FROM labels WHERE chain=? AND address=?", k).fetchone()
+            except Exception:  # noqa: BLE001 - table missing in minimal databases
+                row = None
+            self._labels[k] = row[0] if row else None
+        cat = self._labels[k]
         return cat is not None and cat not in MALICIOUS_CATEGORIES
 
     def self_test(self, r):

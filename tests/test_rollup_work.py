@@ -2,9 +2,11 @@
 import copy
 import hashlib
 import random
+import sqlite3
 from collections import defaultdict
 
 from drainerwatch import policy, rollup, sameparty
+from drainerwatch.constants import MALICIOUS_CATEGORIES
 from drainerwatch.db import add_evidence
 from drainerwatch.rollup import ANY_CAP, CAPPED_LABELS, STATIC_LABELS, TIER_RANK, is_legit_subject
 from drainerwatch.seeds import SeedSet
@@ -297,3 +299,41 @@ def test_purge_removes_and_counts_the_same_rows():
     assert n == 7                               # 2 evidence, 2 drains, 3 payouts (drainer == wallet counted once)
     assert left["payouts"] == [("bsc", x, ok), ("bsc", ok, ok), ("eth", x, y)]
     assert len(left["evidence"]) == len(left["drains"]) == 4
+
+
+# ---------- service labels ----------
+def _old_service(judge, chain, a):
+    try:
+        labels = {(r[0], r[1]): r[2] for r in judge.conn.execute("SELECT chain,address,category FROM labels")}
+    except Exception:  # noqa: BLE001
+        labels = {}
+    cat = labels.get((chain, a))
+    return cat is not None and cat not in MALICIOUS_CATEGORIES
+
+
+def test_service_answers_like_the_full_table():
+    c = make_ctx().conn
+    ex, bad, blank, unlabelled = a(0x1), a(0x2), a(0x3), a(0x4)
+    for chain, addr, cat in [("eth", ex, "exchange"), ("eth", bad, sorted(MALICIOUS_CATEGORIES)[0]),
+                             ("eth", blank, None), ("bsc", unlabelled, "bridge")]:
+        c.execute("INSERT INTO labels(chain,address,category) VALUES(?,?,?)", (chain, addr, cat))
+    c.commit()
+    judge = sameparty.Judge(c)
+    asked = [(ch, x) for ch in ("eth", "bsc") for x in (ex, bad, blank, unlabelled)]
+    for k in asked + asked:                                   # the second round is answered from memory
+        assert judge.service(*k) is _old_service(judge, *k), k
+    assert [k for k in asked if judge.service(*k)] == [("eth", ex), ("bsc", unlabelled)]
+    assert sameparty.Judge(sqlite3.connect(":memory:")).service("eth", ex) is False      # no labels table
+
+
+def test_service_reads_one_label_once():
+    c = make_ctx().conn
+    c.execute("INSERT INTO labels(chain,address,category) VALUES('eth',?,'exchange')", (a(0x1),))
+    c.commit()
+    judge = sameparty.Judge(c)
+    seen = []
+    c.set_trace_callback(seen.append)
+    assert judge.service("eth", a(0x1)) and judge.service("eth", a(0x1))
+    assert not judge.service("eth", a(0x2)) and not judge.service("eth", a(0x2))
+    c.set_trace_callback(None)
+    assert len(seen) == 2 and all("address=" in q for q in seen), seen
