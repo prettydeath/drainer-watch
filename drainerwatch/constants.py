@@ -16,6 +16,7 @@ TEMPLATE = Path(__file__).resolve().parent / "template.html"
 CHAINS = {
     "eth": dict(id=1, rpc_env="ETH_RPC_URL", rpc="https://ethereum-rpc.publicnode.com",
                 explorer="https://etherscan.io", native="ETH", max_blocks=150, block_sec=12, source="receipts", chunk=20, wa="ethereum", cg="ethereum", share=0.25,
+                lane=True,       # fast lane (lane.py): on only where its cost was measured
                 receipts_fallback=("https://eth.drpc.org", "https://gateway.tenderly.co/public/mainnet", "https://rpc.mevblocker.io")),
     "bsc": dict(id=56, rpc_env="BSC_RPC_URL", rpc="https://bsc-rpc.publicnode.com",
                 explorer="https://bscscan.com", native="BNB", max_blocks=2400, block_sec=0.45, source="logs", chunk=100, wa="bsc", cg="binancecoin", share=0.5,
@@ -883,3 +884,10 @@ RESCAN_INTERVAL_SEC = 6 * 3600        # a caught-up subject is looked at again a
 RESCAN_TIME_BOX = 90                  # seconds per chain job, at most RESCAN_SHARE of what the scan slice has left
 RESCAN_SHARE = 0.35
 RESCAN_OFF_SEC = 7 * 86400            # a chain the Etherscan plan does not cover is retried after this long
+# fast lane (lane.py): txs sent straight to a stablecoin / Permit2, every block, own cursor, before the head scan
+LANE_INITIAL_BLOCKS = 7200            # first run: this far behind the tip (one day on ETH)
+LANE_TIME_BOX = 180                   # seconds per chain job, at most LANE_SHARE of what the scan slice has left
+LANE_SHARE = 0.25
+LANE_CHUNK = 10                       # blocks per eth_getBlockReceipts batch
+LANE_MISS_TRIES = 10                  # a block the node keeps refusing is retried this many runs, then only reported
+LANE_MISS_RETRY = 50                  # missed blocks retried per run, at most

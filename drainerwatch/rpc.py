@@ -216,11 +216,12 @@ class Rpc:
                 return r["result"]
         return None
 
-    def iter_receipts(self, a, b, deadline, size=10):
+    def iter_receipts(self, a, b, deadline, size=10, missing=None):
         """Yield (from, to, logs, txmeta) per chunk of blocks using eth_getBlockReceipts. logs = Transfer/Approval/
         ApprovalForAll logs in eth_getLogs shape; txmeta = {tx_hash: {from, to, block, created, status}} for EVERY tx
         in the block, so detectors never need eth_getTransactionByHash. A block whose receipts cannot be fetched after
-        NULL_TRIES tries is skipped with a warning (counted in errors, never silently read as an empty block), like a refused single-block getLogs."""
+        NULL_TRIES tries is skipped with a warning (counted in errors, never silently read as an empty block), like a refused single-block getLogs.
+        missing: optional set that collects the numbers of the skipped blocks."""
         while a <= b and time.monotonic() < deadline:
             hi = min(b, a + size - 1)
             nums = list(range(a, hi + 1))
@@ -240,6 +241,8 @@ class Rpc:
                         why = "node returned null"
                     if r is None:
                         self.errors += 1
+                        if missing is not None:
+                            missing.add(n)
                         log.warning("%s: receipts for block %s unavailable (%s); skipping block", self.chain, n, why)
                         continue
                 lg, mt = split_receipts(r, self.chain)

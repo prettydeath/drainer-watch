@@ -56,6 +56,8 @@ def g_chunk(ctx, logs, tr, ap, txmeta=None):
     for fn, args in ((router_sweep, (tr,)), (nft_bulk, (ex["nft"],)), (poison_ext, (tr, ap, txmeta or {})),
                      (lookalike_contracts, (tr, txmeta or {})), (counterfactual, (tr, ap, ex["auth_txs"])),
                      (decoy_batch, (tr,)), (full_balance, (tr,))):
+        if fn is poison_ext and getattr(ctx, "lane", False):
+            continue        # its attack ratio counts ALL txs a sender made in the chunk; the fast lane holds a part of them
         _safe(ctx, fn, *args)
 
 

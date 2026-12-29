@@ -1,4 +1,4 @@
-"""CLI: python -m drainerwatch <run|loop|scan|fill|merge|finish|render|domains|seeds|backtest>."""
+"""CLI: python -m drainerwatch <run|loop|scan|fill|merge|finish|render|domains|seeds|backtest|lane>."""
 import argparse
 import logging
 import sys
@@ -6,9 +6,10 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from . import alerts, domains, enrich, exposure, famname, freeze, gaps, rollup, scan, seeds as seedmod
+from . import alerts, domains, enrich, exposure, famname, freeze, gaps, lane, rollup, scan, seeds as seedmod
 from .constants import (CHAINS, DATA_DIR, DEFAULT_CHAIN_ORDER, DEPSWEEP_BUDGET_SHARE, DNS_PER_RUN, DOMAINS_BUDGET_SHARE,
-                        DOMAINS_MIN_SEC, DOMAINS_TIME_BOX, FINISH_STEP_SHARE, URLSCAN_PER_RUN, WA_LOCAL_DEFAULT, WALK_BUDGET_SHARE)
+                        DOMAINS_MIN_SEC, DOMAINS_TIME_BOX, FINISH_STEP_SHARE, STABLES, URLSCAN_PER_RUN, WA_LOCAL_DEFAULT,
+                        WALK_BUDGET_SHARE)
 from .db import connect
 from .prices import Prices
 from .render import WEB_DIST, render_all
@@ -71,8 +72,12 @@ def scan_chains(conn, chains, max_blocks, budget_sec, source=None, t0=None, shar
                 stats[ch] = tron_scan.scan_tron(conn, sd, labels, prices, max_blocks=max_blocks, deadline=deadline, rpc=rpc)
             else:
                 rpc = rpcs[ch] = Rpc(ch)
+                ls = lane.run_chain(conn, ch, rpc, sd, labels, prices, deadline, source)   # before the head scan, boxed
+                ts = time.monotonic()                   # the backfill's speed estimate is the head scan's alone
                 stats[ch] = scan.scan_chain(conn, ch, sd, labels, prices, max_blocks=max_blocks, deadline=deadline, rpc=rpc,
                                             source=source)
+                if ls:
+                    stats[ch].update(ls)
             if rescan:
                 from . import rescan as rescan_mod
                 rescan_mod.run_chain(conn, ch, stats[ch], rpc, sd, labels, prices, deadline, max_blocks)
@@ -251,6 +256,27 @@ def cmd_scan(a):
     print(summarize(conn, stats))
 
 
+def cmd_lane(a):
+    """The fast lane alone (lane.py) on one chain's shard, e.g. a manual backfill of a block range; no fill / retention."""
+    import json
+    from . import shards
+    chain = parse_chains(a.chain)[0]
+    if CHAINS[chain].get("kind") == "tron" or chain not in STABLES:
+        raise SystemExit(f"{chain}: no fast lane (EVM chains with known stablecoins only)")
+    conn = connect(Path(a.db) if a.db else shards.shard_path(DATA_DIR, chain))
+    if shards.init_shard(conn, chain):
+        log.info("%s: shard initialised from a full database copy", chain)
+    sd = seedmod.refresh(conn)
+    enrich.refresh_labels(conn, [chain])
+    labels = enrich.load_labels(conn)
+    prices = Prices(conn)
+    prices.refresh()
+    st = lane.run(conn, chain, sd, labels, prices, deadline=time.monotonic() + a.budget_sec, start=a.start, end=a.end)
+    rollup.rollup(conn, sd, labels)
+    conn.commit()
+    print(json.dumps(st))
+
+
 def cmd_fill(a):
     from . import fill, shards
     chain = parse_chains(a.chain)[0]
@@ -404,6 +430,14 @@ def main(argv=None):
                                                    "skipped when absent)")
     s.add_argument("--no-backfill", action="store_true", help="no in-job backfill (a parallel fill job owns the gaps)")
     s.set_defaults(fn=cmd_scan)
+    s = sub.add_parser("lane", help="fast lane only: txs sent straight to a stablecoin / Permit2 (see lane.py)")
+    s.add_argument("--chain", required=True)
+    s.add_argument("--db", default=None, help="shard path (default data/drainerwatch-<chain>.sqlite)")
+    s.add_argument("--start", type=int, default=None, help="backfill from this block (the lane cursor is not moved)")
+    s.add_argument("--end", type=int, default=None, help="last block of the backfill (default: the tip)")
+    s.add_argument("--budget-sec", type=int, default=600)
+    s.add_argument("--env-file", default=None)
+    s.set_defaults(fn=cmd_lane)
     s = sub.add_parser("fill", help="scan pending gaps of a chain into its gap-fill shard (parallel job, see fill.py)")
     s.add_argument("--chain", required=True)
     s.add_argument("--db", default=None, help="fill shard (default data/drainerwatch-<chain>-fill.sqlite; created from --live)")

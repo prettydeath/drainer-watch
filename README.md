@@ -102,6 +102,11 @@ flowchart LR
 
 1. **Scan.** Each chain is scanned in its own Actions job from public RPC: block receipts on Ethereum and Base,
    `eth_getLogs` on BNB Chain, the full-node HTTP API on TRON. A new run starts about every 8 minutes.
+   On Ethereum a fast lane (`lane.py`) runs first, with its own cursor: in every block, only the transactions sent
+   straight to a stablecoin contract or to Permit2, and those of addresses already rated Confirmed or Likely, go
+   through the same detectors. It costs about a twelfth of the full scan per block, so a direct `transferFrom` theft
+   of USDT or USDC is seen even while the full scan is behind. Thefts made through a contract nobody has rated yet
+   stay with the full scan.
 2. **Detect.** Detectors match transfer and approval patterns, decode bait and permit calldata and fingerprint contract
    bytecode against known kits. A rule that fires stores its transaction.
 3. **Rate.** The code classifier and the rating policy turn the evidence into Confirmed, Likely, Suspicious or address

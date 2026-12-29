@@ -26,7 +26,8 @@ UNION_TABLES = ("vasp_links", "contract_deployer")
 SHARD_ONLY_TABLES = ("approvals", "g_funds", "flows")
 TRON_TABLES = ("tron_contracts",)
 TRON_SHARD_ONLY = ("tron_fund",)
-META_PREFIXES = ("cursor", "gaps", "gapfill", "head", "scan_at", "chunk", "keyless", "stats")
+META_PREFIXES = ("cursor", "gaps", "gapfill", "head", "scan_at", "chunk", "keyless", "stats",
+                 "lane", "lane_at", "lane_missed")
 
 
 def shard_path(data_dir: Path, chain: str) -> Path:
