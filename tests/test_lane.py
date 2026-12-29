@@ -280,3 +280,17 @@ def test_the_dust_poisoning_rule_runs_in_the_full_scan_only(monkeypatch):
     scan.process_chunk(ctx, TIP, TIP, logs, txmeta=meta)
     assert calls == [False]
 
+
+def test_run_chain_logs_what_the_lane_did(monkeypatch, caplog):
+    """Seen 2026-12-29 in the public job log: the scan summary shows the head scan only, the lane left no line."""
+    import logging
+    monkeypatch.delenv("DRAINERWATCH_SOURCE", raising=False)
+    monkeypatch.delenv("DRAINERWATCH_LANE", raising=False)
+    conn = connect(":memory:")
+    meta_set(conn, "lane:eth", TIP - 1)
+    with caplog.at_level(logging.INFO, logger="drainerwatch.lane"):
+        st = lane.run_chain(conn, "eth", LaneRpc({TIP: [pull(1, OP, V(1), block=TIP)]}), SeedSet(), {}, make_ctx(FakeRpc()).prices,
+                            time.monotonic() + 600)
+    assert st["lane_blocks"] == 1
+    assert any("fast lane" in r.getMessage() and "'lane_blocks': 1" in r.getMessage() for r in caplog.records)
+

@@ -128,7 +128,9 @@ def run_chain(conn, chain, rpc, seeds, labels, prices, deadline, source=None):
     if box < 10:
         return None
     try:
-        return run(conn, chain, seeds, labels, prices, rpc=rpc, deadline=time.monotonic() + box)
+        st = run(conn, chain, seeds, labels, prices, rpc=rpc, deadline=time.monotonic() + box)
+        log.info("%s: fast lane %s", chain, st)      # the job log's only trace of it: the scan summary is the head scan's
+        return st
     except Exception as e:  # noqa: BLE001
         conn.rollback()
         log.warning("%s: fast lane failed: %s", chain, redact(e))
