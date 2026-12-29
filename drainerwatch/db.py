@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS approvals (
 );
 CREATE INDEX IF NOT EXISTS ix_appr_owner ON approvals(chain, owner);
 CREATE INDEX IF NOT EXISTS ix_appr_spender ON approvals(chain, spender);
+CREATE TABLE IF NOT EXISTS self_pulls (      -- D8 pulls into a not yet flagged spender itself (scan.self_pull_multi)
+    chain TEXT NOT NULL, tx TEXT NOT NULL, log_index INTEGER NOT NULL, block INTEGER, spender TEXT NOT NULL,
+    victim TEXT NOT NULL, token TEXT NOT NULL, value TEXT, via TEXT, at INTEGER,
+    PRIMARY KEY (chain, tx, log_index)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_selfpull_spender ON self_pulls(chain, spender);
 CREATE TABLE IF NOT EXISTS tokens (chain TEXT NOT NULL, address TEXT NOT NULL, symbol TEXT, decimals INTEGER,
     PRIMARY KEY (chain, address));
 CREATE TABLE IF NOT EXISTS codes (

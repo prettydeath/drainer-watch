@@ -16,7 +16,8 @@ from .constants import (GAP_AFTER_SEC, ALLOWLIST, ALLOWLIST_CSV, APPROVAL_KEEP_S
                         PERMIT2, PERMIT_SELECTORS, PHISH_MULTICALL_SELECTORS, SEL_INCREASE_ALLOWANCE, REDFLAG_SELECTORS, SEL_MS_NEW_DEPOSIT, SEL_MULTICALL_DEADLINE,
                         SEL_P2_TRANSFER_FROM, SEL_P2_TRANSFER_FROM_BATCH, SEL_R02_EXACT_INPUT_SINGLE, SEL_TRANSFER_FROM,
                         SEL_V3_EXACT_INPUT_SINGLE, SWAP_V2_ETH_IN_SELECTORS, SWAP_V2_SELECTORS, XSPLIT_MAX_GAP, ZERO,
-                        BURN_ADDRESSES, LEGIT_7702_DELEGATES)
+                        BURN_ADDRESSES, LEGIT_7702_DELEGATES, SELF_PULL_KEEP_SEC, SELF_PULL_MIN_VICTIMS,
+                        SELF_PULL_WINDOW_SEC)
 from .db import SPLIT_ROLES, add_evidence, meta_get, meta_set
 from .gaps import add_gap, load_gaps  # noqa: F401 - load_gaps is re-exported
 from .seeds import load_allowlist
@@ -74,6 +75,8 @@ class Ctx:
         self.flagged_spenders: set = set()  # N5: seeds + T1/T2 subjects (refresh_known)
         self.zn_pairs: set = set()          # D8 self-pull: (spender, victim) of G13 zero-nonce approvals on record
         self.zn_last_id = 0
+        self.self_pullers: set = set()      # D8 self-pull: spenders with a pull into themselves already on record
+        self.sp_last_id = 0
 
     # ---- predicates ----
     def is_allowed(self, addr):
@@ -232,6 +235,7 @@ class Ctx:
 def load_state(ctx):
     now = now_ts()
     ctx.conn.execute("DELETE FROM approvals WHERE ts < ?", (now - APPROVAL_KEEP_SEC,))
+    ctx.conn.execute("DELETE FROM self_pulls WHERE at < ?", (now - SELF_PULL_KEEP_SEC,))
     try:   # public routers / aggregators (retention.public_spenders): their approvals are not stored
         ctx.public_spenders = set(json.loads(meta_get(ctx.conn, f"public_spenders:{ctx.chain}", "{}") or "{}"))
     except (ValueError, TypeError):
@@ -271,12 +275,85 @@ def refresh_known(ctx):
             v = None
         if v:
             ctx.zn_pairs.add((r["address"], v))
+    for r in conn.execute("SELECT id,address,detail FROM evidence WHERE type='eoa_spender_pull' AND chain=? AND id>?",
+                          (chain, ctx.sp_last_id)):      # incremental, as above
+        ctx.sp_last_id = max(ctx.sp_last_id, r["id"])
+        if '"recipient": "' + r["address"] + '"' in (r["detail"] or ""):
+            ctx.self_pullers.add(r["address"])
 
 
 def self_pull_ok(ctx, spender, victim):
-    """D8: a pull into the spender itself counts only for a flagged spender (seed / T1 / T2) or one this victim approved
-    while it had never sent a tx (G13 zero_nonce_spender on record)."""
-    return spender in ctx.flagged_spenders or (spender, victim) in ctx.zn_pairs
+    """D8: a pull into the spender itself counts for a flagged spender (seed / T1 / T2), one this victim approved while
+    it had never sent a tx (G13 zero_nonce_spender on record), or one whose self-pulls already became evidence
+    (self_pull_multi). Every other self-pull goes to self_pull_multi."""
+    return spender in ctx.flagged_spenders or spender in ctx.self_pullers or (spender, victim) in ctx.zn_pairs
+
+
+def self_pull_multi(ctx, cands):
+    """D8 pulls into a spender nobody has flagged yet. One is the custodial-sweep shape (a hot wallet pulls a deposit
+    address) and is only remembered in table self_pulls. When the remembered pulls of a spender hold
+    SELF_PULL_MIN_VICTIMS distinct victims inside SELF_PULL_WINDOW_SEC, and that many of them pass the D8 guards
+    (victim an EOA with its own tx history, spender an EOA below the sweeper nonce, priced value), the pulls are
+    returned as ordinary D8 candidates: the caller records the evidence and the drains.
+    Only direct calls count (tx.to is the token or Permit2): nothing else runs in such a tx, so it cannot be a trade.
+    Only priced tokens count. Measured on one day of ETH blocks (7 200, 2026-12-29): 1 207 unlabelled spenders pulled
+    into themselves, 350 from 3+ holders, 175 of those are high-volume sweepers, 87 pull deposit addresses, 88 pass
+    the guards. 87 of the 88 collect unpriced tokens (batch farms gathering their own wallets); on stablecoins one
+    passes, with pulls below MIN_USD. On the incident set the rule finds 8 pulls of 2 thieves nothing else found."""
+    conn, chain = ctx.conn, ctx.chain
+    cands = [c for c in cands if c["via"] in ("transferFrom", "permit2")]
+    if not cands:
+        return []
+    now = now_ts()
+    conn.executemany("INSERT OR IGNORE INTO self_pulls(chain,tx,log_index,block,spender,victim,token,value,via,at) "
+                     "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                     [(chain, c["tx"], c["li"], c["block"], c["spender"], c["frm"], c["token"], str(c["value"]), c["via"], now)
+                      for c in cands])
+    ctx.stats["d8_self_kept"] += len(cands)
+    window = int(SELF_PULL_WINDOW_SEC / CHAINS[chain].get("block_sec", 12))
+    cur = defaultdict(list)
+    for c in cands:
+        cur[c["spender"]].append(c["block"])
+    hot = {}
+    for sp, blocks in cur.items():
+        rows = [dict(tx=r["tx"], li=r["log_index"], block=r["block"], token=r["token"], frm=r["victim"], to=sp,
+                     value=int(r["value"]), spender=sp, via=r["via"])
+                for r in conn.execute("SELECT tx,log_index,block,victim,token,value,via FROM self_pulls WHERE chain=? AND "
+                                      "spender=? AND block BETWEEN ? AND ?", (chain, sp, min(blocks) - window, max(blocks) + window))]
+        legs = detectors.self_pull_hit(rows, SELF_PULL_MIN_VICTIMS, window)
+        if legs:
+            hot[sp] = legs
+    if not hot:
+        return []
+    need = list(dict.fromkeys(x for sp, legs in hot.items() for x in [sp] + [c["frm"] for c in legs]))
+    ctx.stats["d8_truncated"] += max(0, len(need) - D8_MAX_LOOKUPS)
+    need = need[:D8_MAX_LOOKUPS]
+    ctx.ensure_codes(need, cap=D8_MAX_LOOKUPS)
+    miss = [x for x in need if x not in ctx.nonce]
+    if miss:
+        ctx.stats["nonce_lookups"] += len(miss)
+        ctx.nonce.update(ctx.rpc.nonces(miss))
+    ctx.tokens.ensure({c["token"] for legs in hot.values() for c in legs})
+    out = []
+    for sp, legs in hot.items():
+        ok = []
+        for c in legs:
+            if not all(x in ctx.code_hex for x in (c["frm"], sp)) or ctx.tokens.is_spoof(c["token"]):
+                continue
+            if not detectors.d8_confirm(c, ctx.is_contract, ctx.nonce, ctx.is_delegated):
+                continue
+            usd = ctx.prices.usd(chain, c["token"], c["value"], ctx.tokens.get(c["token"])[1])
+            if usd is None or usd < MIN_USD:
+                continue                # priced tokens only, see the docstring
+            ok.append(c)
+        ok = detectors.self_pull_hit(ok, SELF_PULL_MIN_VICTIMS, window)
+        if not ok:
+            continue                    # the remembered pulls stay: lookups may have been cut, more victims may come
+        out += ok
+        ctx.self_pullers.add(sp)
+        conn.executemany("DELETE FROM self_pulls WHERE chain=? AND tx=? AND log_index=?", [(chain, c["tx"], c["li"]) for c in ok])
+        ctx.stats["d8_self_multi"] += 1
+    return out
 
 
 def update_payouts(conn, chain, drainer, recipients, txs_of=None, seen=None):
@@ -486,8 +563,12 @@ def process_chunk(ctx, a, b, logs, txmeta=None):
 
     # D8 (receipts source only: needs tx.from/tx.to of every tx without per-tx lookups)
     if ctx.full_txs:
-        c8 = [c for c in detectors.d8_candidates(tr, ctx.txs, ctx.is_allowed, lambda sp, v: self_pull_ok(ctx, sp, v))
+        c8 = [c for c in detectors.d8_candidates(tr, ctx.txs, ctx.is_allowed, lambda sp, v: True)
               if not ctx.tokens.is_spoof(c["token"]) and int(c["frm"], 16) > 0xFFFF]
+        own = [c for c in c8 if c["to"] == c["spender"] and not self_pull_ok(ctx, c["spender"], c["frm"])]
+        if own:        # pulls into a not yet flagged spender itself: remembered, evidence only for several victims
+            skip = {(c["tx"], c["li"]) for c in own}
+            c8 = [c for c in c8 if (c["tx"], c["li"]) not in skip] + self_pull_multi(ctx, own)
         sp7702 = [c["spender"] for c in c8 if c["via"] == "7702"]
         if sp7702:     # keep only pulls whose tx.to is an EIP-7702-delegated EOA (cheap: one cached code lookup each)
             ctx.ensure_codes(sp7702, cap=D8_MAX_LOOKUPS * 3)

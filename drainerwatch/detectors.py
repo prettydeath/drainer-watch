@@ -216,6 +216,19 @@ def d8_confirm(c, is_contract, nonce, is_delegated=lambda a: False):
     return nv >= D8_MIN_VICTIM_NONCE and ns < D8_MAX_SPENDER_NONCE
 
 
+def self_pull_hit(legs, k, window):
+    """legs: pulls of ONE spender into itself (dicts with block, frm). Returns the legs that lie in some span of
+    `window` blocks holding at least k distinct victims (every leg of such a span), [] if there is none."""
+    legs = sorted(legs, key=lambda c: c["block"])
+    keep, lo = set(), 0
+    for hi in range(len(legs)):
+        while legs[hi]["block"] - legs[lo]["block"] > window:
+            lo += 1
+        if len({c["frm"] for c in legs[lo:hi + 1]}) >= k:
+            keep.update(range(lo, hi + 1))
+    return [legs[i] for i in sorted(keep)]
+
+
 # ---------- calldata helpers ----------
 def _words(data: bytes, start=0):
     return lambda i: int.from_bytes(data[start + 32 * i: start + 32 * i + 32], "big")

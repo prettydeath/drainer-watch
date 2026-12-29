@@ -417,6 +417,13 @@ PERMIT2 = "0x000000000022d473030f116ddee9f6b43ac78ba3"
 D8_MIN_VICTIM_NONCE = 3       # custodial deposit addresses (approve once, swept by the hot wallet) have nonce 1-2
 D8_MAX_SPENDER_NONCE = 2000   # high-volume sweepers / payment gateways; drainer operators in the dev set: <= ~1.1k
 D8_MAX_LOOKUPS = 1500         # nonce lookups per chunk (codes: 3x); truncation is counted in stats d8_truncated
+# D8 pulls INTO the spender itself by a spender not flagged yet (scan.self_pull_multi): one such pull is the custodial
+# sweep shape and is only remembered (table self_pulls); SELF_PULL_MIN_VICTIMS distinct victims inside
+# SELF_PULL_WINDOW_SEC (the eoa_spender_multi window) turn the remembered pulls into eoa_spender_pull evidence.
+# Measured 2026-12-29: 5 of the 7 USDT incidents the blind backtest did not find are this shape.
+SELF_PULL_MIN_VICTIMS = 3
+SELF_PULL_WINDOW_SEC = 24 * 3600
+SELF_PULL_KEEP_SEC = 7 * 86400   # a remembered pull is dropped this long after it was stored
 FAMILY_JACCARD = 0.8
 FAMILY_MIN_SELECTORS = 3
 FAMILY_MIN_CODE = 100          # bytes; minimal proxies (45 B) share one skeleton and must never form a family
