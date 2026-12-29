@@ -144,7 +144,7 @@ def test_dust_pulls_do_not_count():
 
 
 def test_unpriced_tokens_do_not_count():
-    """One day of ETH blocks: 87 of the 88 spenders that pass the guards collect unpriced tokens from their own farm."""
+    """One day of ETH blocks: 87 of the 88 spenders that pass the guards move unpriced tokens (counterfeits among them)."""
     other = a(0xAAA)                                        # no price for this token
     ctx = new_ctx()
     logs, rcs = [], []

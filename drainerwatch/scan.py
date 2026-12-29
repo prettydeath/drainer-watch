@@ -298,8 +298,10 @@ def self_pull_multi(ctx, cands):
     Only direct calls count (tx.to is the token or Permit2): nothing else runs in such a tx, so it cannot be a trade.
     Only priced tokens count. Measured on one day of ETH blocks (7 200, 2026-12-29): 1 207 unlabelled spenders pulled
     into themselves, 350 from 3+ holders, 175 of those are high-volume sweepers, 87 pull deposit addresses, 88 pass
-    the guards. 87 of the 88 collect unpriced tokens (batch farms gathering their own wallets); on stablecoins one
-    passes, with pulls below MIN_USD. On the incident set the rule finds 8 pulls of 2 thieves nothing else found."""
+    the guards. 87 of the 88 move unpriced tokens (13 of them are counterfeit-token poisoners, flagged as such by
+    poison_counterfeit; the rest were not looked into); on stablecoins one passes, with pulls below MIN_USD. The
+    pipeline run over the 306 blocks of those 88 recorded no pull for any of them. On the incident set the rule finds
+    8 pulls of 2 thieves that nothing else found."""
     conn, chain = ctx.conn, ctx.chain
     cands = [c for c in cands if c["via"] in ("transferFrom", "permit2")]
     if not cands:
